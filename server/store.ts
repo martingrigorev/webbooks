@@ -75,6 +75,24 @@ function restoreFromPreloadedSeed(): LibrarySnapshot | null {
   }
 }
 
+function syncPreloadedFilesIfMissing(): void {
+  const preloadedFilesDir = path.join(PRELOADED_DIR, 'files');
+  if (!fs.existsSync(preloadedFilesDir)) return;
+  try {
+    for (const entry of fs.readdirSync(preloadedFilesDir)) {
+      const dstPath = resolveConfinedFile(entry);
+      if (dstPath && !fs.existsSync(dstPath)) {
+        const srcPath = path.join(preloadedFilesDir, entry);
+        if (fs.statSync(srcPath).isFile()) {
+          fs.copyFileSync(srcPath, dstPath);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[WebBooks] Warning during file sync:', err);
+  }
+}
+
 export async function initializeStorage(): Promise<LibrarySnapshot> {
   if (cachedSnapshot) {
     ensureAdminBootstrap(cachedSnapshot);
@@ -86,6 +104,7 @@ export async function initializeStorage(): Promise<LibrarySnapshot> {
       const raw = fs.readFileSync(DB_PATH, 'utf-8');
       cachedSnapshot = JSON.parse(raw) as LibrarySnapshot;
       ensureAdminBootstrap(cachedSnapshot);
+      syncPreloadedFilesIfMissing();
       return cachedSnapshot;
     } catch {
       // Fallback to fresh seed if corrupted

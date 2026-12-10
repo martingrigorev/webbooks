@@ -93,7 +93,9 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 export default function App() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    return localStorage.getItem('webbooks_token') || localStorage.getItem('books_token');
+  });
   const [authUser, setAuthUser] = useState<PublicUser | null>(null);
   const [mustChangePassword, setMustChangePassword] = useState(false);
 
@@ -327,9 +329,13 @@ export default function App() {
   const bootstrapAuthAndLibrary = useCallback(async () => {
     setLoading(true);
     try {
+      const meHeaders: Record<string, string> = { 'X-Requested-With': 'BooksApp' };
+      if (authToken) {
+        meHeaders.Authorization = `Bearer ${authToken}`;
+      }
       const [statusRes, meRes] = await Promise.all([
         fetch('/api/auth/status', { cache: 'no-store', credentials: 'include' }),
-        fetch('/api/auth/me', { cache: 'no-store', credentials: 'include' }),
+        fetch('/api/auth/me', { cache: 'no-store', credentials: 'include', headers: meHeaders }),
       ]);
       if (statusRes.ok) {
         const statusData = (await statusRes.json()) as AuthStatusResponse;
@@ -341,10 +347,11 @@ export default function App() {
         setAuthUser(meData.user);
         setMustChangePassword(Boolean(meData.user.mustChangePassword));
         if (!meData.user.mustChangePassword) {
-          await loadSnapshot(null);
+          await loadSnapshot(authToken || null);
         }
       } else {
         setAuthUser(null);
+        setAuthToken(null);
         setSnapshot(null);
       }
       setError('');
@@ -353,7 +360,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [loadSnapshot]);
+  }, [loadSnapshot, authToken]);
 
   useEffect(() => {
     void bootstrapAuthAndLibrary();
@@ -361,6 +368,12 @@ export default function App() {
 
   useEffect(() => {
     setClientAuthToken(authToken);
+    if (authToken) {
+      localStorage.setItem('webbooks_token', authToken);
+    } else {
+      localStorage.removeItem('webbooks_token');
+      localStorage.removeItem('books_token');
+    }
   }, [authToken]);
 
   useEffect(() => {

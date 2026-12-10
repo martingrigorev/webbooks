@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import type { LibrarySnapshot, PublicUser, UserAccount } from '../src/types.ts';
 
@@ -6,11 +8,48 @@ export const SESSION_COOKIE_NAME = 'books_session';
 export const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 export const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30;
 
-// Ephemeral fallback secret per process when SESSION_SECRET env var is unset
-const PROCESS_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+function getSessionSecretPath(): string {
+  const envDir = process.env.BOOKS_DATA_DIR?.trim();
+  const dir = envDir
+    ? path.resolve(envDir)
+    : fs.existsSync('/book')
+    ? '/book'
+    : path.resolve(process.cwd(), 'book');
+  return path.join(dir, '.session_secret');
+}
+
+let cachedSecret: string | null = null;
 
 function getSigningSecret(): string {
-  return process.env.SESSION_SECRET || PROCESS_FALLBACK_SECRET;
+  if (process.env.SESSION_SECRET?.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (cachedSecret) {
+    return cachedSecret;
+  }
+  try {
+    const secretPath = getSessionSecretPath();
+    if (fs.existsSync(secretPath)) {
+      const stored = fs.readFileSync(secretPath, 'utf-8').trim();
+      if (stored.length >= 32) {
+        cachedSecret = stored;
+        return cachedSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    const parent = path.dirname(secretPath);
+    if (!fs.existsSync(parent)) {
+      fs.mkdirSync(parent, { recursive: true });
+    }
+    fs.writeFileSync(secretPath, generated, { encoding: 'utf-8', mode: 0o600 });
+    cachedSecret = generated;
+    return cachedSecret;
+  } catch {
+    if (!cachedSecret) {
+      cachedSecret = crypto.randomBytes(32).toString('hex');
+    }
+    return cachedSecret;
+  }
 }
 
 export function hashPassword(password: string): string {
@@ -99,10 +138,12 @@ function isHttpsRequest(req: Request): boolean {
 }
 
 export function setSessionCookie(req: Request, res: Response, token: string): void {
+  const expiresDate = new Date(Date.now() + SESSION_MAX_AGE_MS).toUTCString();
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     `Max-Age=${SESSION_MAX_AGE_SEC}`,
+    `Expires=${expiresDate}`,
     'HttpOnly',
   ];
   if (isHttpsRequest(req)) {
