@@ -193,4 +193,6 @@ export interface InternetMetadataResult {
   coverUrl?: string;
   previewDataUrl?: string;
   subjects?: string[];
+  source?: string;
+  editionTitle?: string;
 }

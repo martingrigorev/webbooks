@@ -2162,7 +2162,7 @@ export function WebReader({
                                 />
                               </div>
                               <div
-                                className={`flipbook-face-back absolute inset-0 ${th.sheetBg} opacity-95`}
+                                className={`flipbook-face-back absolute inset-0 ${th.sheetBg}`}
                               />
                             </div>
                           )}
@@ -2396,7 +2396,7 @@ export function WebReader({
                       ? 'static-single'
                       : turnSeq
                   }
-                  className={`relative flipbook-stage rounded-xl border overflow-hidden ${th.sheet} ${flipAnimationClass}`}
+                  className={`relative flipbook-stage rounded-xl border ${th.sheet} ${flipAnimationClass}`}
                   style={{
                     width: `${sheetWidth}px`,
                     height: `${sheetHeight}px`,
@@ -2426,7 +2426,7 @@ export function WebReader({
 
                     return (
                       <>
-                        <div className="relative h-full w-full overflow-hidden">
+                        <div className="relative h-full w-full overflow-hidden rounded-xl">
                           {renderPageContent(basePage, baseNum, 'center', undefined, baseCtx)}
                           {activeFlip && (
                             <div
@@ -2463,7 +2463,7 @@ export function WebReader({
                               />
                             </div>
                             <div
-                              className={`flipbook-face-back absolute inset-0 rounded-xl ${th.sheetBg} opacity-95`}
+                              className={`flipbook-face-back absolute inset-0 rounded-xl ${th.sheetBg}`}
                             />
                           </div>
                         )}

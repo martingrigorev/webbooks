@@ -988,10 +988,10 @@ async function startServer() {
     res.send(epubBuffer);
   });
 
-  async function fetchCoverAsDataUri(imageUrl: string, timeoutMs = 3500): Promise<string | undefined> {
+  async function fetchCoverAsDataUri(imageUrl: string, timeoutMs = 4500): Promise<string | undefined> {
     try {
       const resp = await fetch(imageUrl, {
-        headers: { 'User-Agent': 'BooksApp/1.0' },
+        headers: { 'User-Agent': 'WebBooks/1.0' },
         redirect: 'follow',
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -999,7 +999,7 @@ async function startServer() {
       const contentType = resp.headers.get('content-type') || 'image/jpeg';
       if (!contentType.toLowerCase().startsWith('image/')) return undefined;
       const buf = Buffer.from(await resp.arrayBuffer());
-      if (buf.length < 250 || buf.length > 1024 * 1024) return undefined;
+      if (buf.length < 200 || buf.length > 5 * 1024 * 1024) return undefined;
       return `data:${contentType.split(';')[0]};base64,${buf.toString('base64')}`;
     } catch {
       return undefined;
@@ -1014,164 +1014,344 @@ async function startServer() {
     }
 
     const cleanQ = cleanSingleLineMetadata(rawQ).replace(/[_\-:]+/g, ' ').trim();
-    const words = cleanQ.split(/\s+/).filter(Boolean);
-    const titleOnly = words.length > 2 ? words.slice(0, 3).join(' ') : cleanQ;
-    const authorOnly = words.length > 1 ? words[words.length - 1] : cleanQ;
+    const hasCyrillic = /[\u0400-\u04FF]/.test(cleanQ);
 
     type SearchCandidate = InternetMetadataResult & { thumbUrl?: string };
 
+    // 1. Wikipedia Summary API (superb for Russian, English, European literature with rich covers & synopses)
+    const fetchWikipedia = async (queryTerm: string, lang: 'ru' | 'en' | 'es'): Promise<SearchCandidate[]> => {
+      try {
+        const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
+          queryTerm
+        )}&limit=4&format=json`;
+        const resp = await fetch(searchUrl, {
+          headers: { 'User-Agent': 'WebBooks/1.0 (Wikipedia Books Client)' },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return [];
+        const data = (await resp.json()) as [string, string[], string[], string[]];
+        const titles = data[1] || [];
+        const results: SearchCandidate[] = [];
+
+        for (const title of titles.slice(0, 3)) {
+          try {
+            const sumUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+            const sumResp = await fetch(sumUrl, {
+              headers: { 'User-Agent': 'WebBooks/1.0 (Wikipedia Books Client)' },
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!sumResp.ok) continue;
+            const s = (await sumResp.json()) as {
+              title?: string;
+              description?: string;
+              extract?: string;
+              thumbnail?: { source: string };
+              originalimage?: { source: string };
+            };
+            if (!s.title) continue;
+
+            let extractedAuthor = '';
+            if (s.description) {
+              const byMatch = s.description.match(/(?:роман|повесть|книга|произведение|рассказ|автор|писатель)\s+([А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+){1,2})/i);
+              if (byMatch) extractedAuthor = byMatch[1];
+              const enMatch = s.description.match(/(?:novel|book|play|story)\s+by\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i);
+              if (enMatch) extractedAuthor = enMatch[1];
+            }
+
+            const coverUrl = s.originalimage?.source || (s.thumbnail?.source ? s.thumbnail.source.replace(/\/\d+px-/, '/800px-') : undefined);
+            results.push({
+              key: `wiki:${lang}:${s.title}`,
+              title: cleanSingleLineMetadata(s.title) || queryTerm,
+              author: cleanSingleLineMetadata(extractedAuthor) || (s.description ? cleanSingleLineMetadata(s.description) : 'Unknown Author'),
+              description: cleanMetadataDescription(s.extract) || cleanMetadataDescription(s.description),
+              language: lang,
+              coverUrl,
+              thumbUrl: s.thumbnail?.source || coverUrl,
+              source: `Wikipedia (${lang.toUpperCase()})`,
+            });
+          } catch {
+            // Continue with other titles
+          }
+        }
+        return results;
+      } catch {
+        return [];
+      }
+    };
+
+    // 2. Open Library Works + Editions API (massive multilingual edition coverage)
     const fetchOpenLibrary = async (queryTerm: string): Promise<SearchCandidate[]> => {
-      const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(queryTerm)}&limit=6&fields=key,title,author_name,first_publish_year,publisher,isbn,language,cover_i,subject`;
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'BooksApp/1.0 (Library Manager)' },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) return [];
-      const data = (await response.json()) as {
-        docs?: Array<{
-          key: string;
-          title?: string;
-          author_name?: string[];
-          first_publish_year?: number;
-          publisher?: string[];
-          isbn?: string[];
-          language?: string[];
-          cover_i?: number;
-          subject?: string[];
-        }>;
-      };
-      return (data.docs || []).map((doc) => ({
-        key: `ol:${doc.key}`,
-        title: cleanSingleLineMetadata(doc.title) || queryTerm,
-        author: cleanSingleLineMetadata(doc.author_name?.[0]) || 'Unknown Author',
-        publishedYear: doc.first_publish_year ? String(doc.first_publish_year) : undefined,
-        publisher: cleanSingleLineMetadata(doc.publisher?.[0]) || undefined,
-        isbn: doc.isbn?.[0],
-        language: doc.language?.[0]?.slice(0, 2) || 'en',
-        coverUrl: doc.cover_i
-          ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg?default=false`
-          : undefined,
-        thumbUrl: doc.cover_i
-          ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg?default=false`
-          : undefined,
-        subjects: doc.subject
-          ?.slice(0, 4)
-          .map((s) => cleanSingleLineMetadata(s))
-          .filter(Boolean),
-      }));
-    };
-
-    const fetchAppleBooks = async (queryTerm: string): Promise<SearchCandidate[]> => {
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(queryTerm)}&media=ebook&limit=6`;
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'BooksApp/1.0' },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) return [];
-      const data = (await response.json()) as {
-        results?: Array<{
-          trackId?: number;
-          trackName?: string;
-          artistName?: string;
-          releaseDate?: string;
-          description?: string;
-          genres?: string[];
-          artworkUrl100?: string;
-        }>;
-      };
-      return (data.results || [])
-        .filter((item) => item.trackName)
-        .map((item) => ({
-          key: `apple:${item.trackId || item.trackName}`,
-          title: cleanSingleLineMetadata(item.trackName) || queryTerm,
-          author: cleanSingleLineMetadata(item.artistName) || 'Unknown Author',
-          publishedYear: item.releaseDate ? item.releaseDate.slice(0, 4) : undefined,
-          description: cleanMetadataDescription(item.description) || undefined,
-          coverUrl: item.artworkUrl100
-            ? item.artworkUrl100.replace('100x100bb', '600x600bb')
-            : undefined,
-          thumbUrl: item.artworkUrl100 || undefined,
-          subjects: item.genres
-            ?.filter((g) => g.toLowerCase() !== 'books')
-            .slice(0, 4)
-            .map((s) => cleanSingleLineMetadata(s))
-            .filter(Boolean),
-        }));
-    };
-
-    const fetchGoogleBooks = async (queryTerm: string): Promise<SearchCandidate[]> => {
-      const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryTerm)}&maxResults=5`;
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'BooksApp/1.0' },
-        signal: AbortSignal.timeout(6000),
-      });
-      if (!response.ok) return [];
-      const data = (await response.json()) as {
-        items?: Array<{
-          id?: string;
-          volumeInfo?: {
+      try {
+        const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(queryTerm)}&limit=12&fields=key,title,author_name,first_publish_year,publisher,isbn,language,cover_i,subject,edition_key`;
+        const response = await fetch(url, {
+          headers: { 'User-Agent': 'WebBooks/1.0 (Library Manager)' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) return [];
+        const data = (await response.json()) as {
+          docs?: Array<{
+            key: string;
             title?: string;
-            authors?: string[];
-            publishedDate?: string;
-            publisher?: string;
-            description?: string;
-            categories?: string[];
-            language?: string;
-            industryIdentifiers?: Array<{ type: string; identifier: string }>;
-            imageLinks?: { thumbnail?: string; smallThumbnail?: string };
-          };
-        }>;
-      };
-      return (data.items || []).map((item) => {
-        const info = item.volumeInfo || {};
-        const isbnObj = info.industryIdentifiers?.find((id) => id.type.includes('ISBN'));
-        const thumb = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail;
-        const largeThumb = thumb ? thumb.replace('&edge=curl', '').replace('zoom=1', 'zoom=2') : undefined;
-        return {
-          key: `gbooks:${item.id || info.title}`,
-          title: cleanSingleLineMetadata(info.title) || queryTerm,
-          author: cleanSingleLineMetadata(info.authors?.[0]) || 'Unknown Author',
-          publishedYear: info.publishedDate ? info.publishedDate.slice(0, 4) : undefined,
-          publisher: cleanSingleLineMetadata(info.publisher) || undefined,
-          isbn: isbnObj?.identifier,
-          language: info.language || 'en',
-          description: cleanMetadataDescription(info.description) || undefined,
-          coverUrl: largeThumb,
-          thumbUrl: thumb,
-          subjects: info.categories
-            ?.slice(0, 4)
-            .map((s) => cleanSingleLineMetadata(s))
-            .filter(Boolean),
+            author_name?: string[];
+            first_publish_year?: number;
+            publisher?: string[];
+            isbn?: string[];
+            language?: string[];
+            cover_i?: number;
+            subject?: string[];
+            edition_key?: string[];
+          }>;
         };
-      });
+
+        const docs = data.docs || [];
+        const results: SearchCandidate[] = [];
+
+        for (const doc of docs) {
+          const mainTitle = cleanSingleLineMetadata(doc.title) || queryTerm;
+          const mainAuthor = cleanSingleLineMetadata(doc.author_name?.[0]) || 'Unknown Author';
+          const mainLang = doc.language?.[0]?.slice(0, 2) || (hasCyrillic ? 'ru' : 'en');
+
+          results.push({
+            key: `ol:${doc.key}`,
+            title: mainTitle,
+            author: mainAuthor,
+            publishedYear: doc.first_publish_year ? String(doc.first_publish_year) : undefined,
+            publisher: cleanSingleLineMetadata(doc.publisher?.[0]) || undefined,
+            isbn: doc.isbn?.[0],
+            language: mainLang,
+            coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg?default=false` : undefined,
+            thumbUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg?default=false` : undefined,
+            subjects: doc.subject?.slice(0, 4).map((s) => cleanSingleLineMetadata(s)).filter(Boolean),
+            source: 'Open Library',
+          });
+
+          // Fetch top edition covers for the primary work to give multiple cover choices
+          if (doc.key && results.length < 15) {
+            try {
+              const edResp = await fetch(`https://openlibrary.org${doc.key}/editions.json?limit=6`, {
+                headers: { 'User-Agent': 'WebBooks/1.0' },
+                signal: AbortSignal.timeout(3000),
+              });
+              if (edResp.ok) {
+                const edData = (await edResp.json()) as {
+                  entries?: Array<{
+                    title?: string;
+                    publish_date?: string;
+                    publishers?: string[];
+                    covers?: number[];
+                  }>;
+                };
+                for (const ed of edData.entries || []) {
+                  const edCoverId = ed.covers?.[0];
+                  if (edCoverId && edCoverId !== doc.cover_i) {
+                    results.push({
+                      key: `ol-ed:${edCoverId}`,
+                      title: mainTitle,
+                      editionTitle: ed.title ? cleanSingleLineMetadata(ed.title) : undefined,
+                      author: mainAuthor,
+                      publishedYear: ed.publish_date ? cleanSingleLineMetadata(ed.publish_date).slice(-4) : undefined,
+                      publisher: cleanSingleLineMetadata(ed.publishers?.[0]),
+                      language: mainLang,
+                      coverUrl: `https://covers.openlibrary.org/b/id/${edCoverId}-L.jpg?default=false`,
+                      thumbUrl: `https://covers.openlibrary.org/b/id/${edCoverId}-M.jpg?default=false`,
+                      source: 'Open Library Edition',
+                    });
+                  }
+                }
+              }
+            } catch {
+              // Ignore edition fetch timeout
+            }
+          }
+        }
+        return results;
+      } catch {
+        return [];
+      }
+    };
+
+    // 3. Internet Archive (archive.org) — authentic covers & scans
+    const fetchInternetArchive = async (queryTerm: string): Promise<SearchCandidate[]> => {
+      try {
+        const iaQuery = `(title:(${queryTerm}) OR ${queryTerm}) AND mediatype:(texts)`;
+        const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+          iaQuery
+        )}&fl[]=identifier,title,creator,year,description,language&rows=8&output=json`;
+        const resp = await fetch(url, {
+          headers: { 'User-Agent': 'WebBooks/1.0' },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return [];
+        const data = (await resp.json()) as {
+          response?: {
+            docs?: Array<{
+              identifier: string;
+              title?: string;
+              creator?: string | string[];
+              year?: string;
+              description?: string;
+              language?: string | string[];
+            }>;
+          };
+        };
+        return (data.response?.docs || [])
+          .filter((d) => d.identifier && d.title)
+          .map((d) => {
+            const author = Array.isArray(d.creator) ? d.creator[0] : d.creator;
+            const lang = Array.isArray(d.language) ? d.language[0] : d.language;
+            const coverUrl = `https://archive.org/services/img/${d.identifier}`;
+            return {
+              key: `ia:${d.identifier}`,
+              title: cleanSingleLineMetadata(d.title) || queryTerm,
+              author: cleanSingleLineMetadata(author) || 'Unknown Author',
+              publishedYear: d.year ? String(d.year).slice(0, 4) : undefined,
+              description: cleanMetadataDescription(d.description),
+              language: lang?.slice(0, 2) || (hasCyrillic ? 'ru' : 'en'),
+              coverUrl,
+              thumbUrl: coverUrl,
+              source: 'Internet Archive',
+            };
+          });
+      } catch {
+        return [];
+      }
+    };
+
+    // 4. Apple Books (iTunes Search) — with regional storefront support
+    const fetchAppleBooks = async (queryTerm: string, country: string): Promise<SearchCandidate[]> => {
+      try {
+        const url = `https://itunes.apple.com/search?term=${encodeURIComponent(queryTerm)}&media=ebook&limit=8&country=${country}`;
+        const response = await fetch(url, {
+          headers: { 'User-Agent': 'WebBooks/1.0' },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) return [];
+        const data = (await response.json()) as {
+          results?: Array<{
+            trackId?: number;
+            trackName?: string;
+            artistName?: string;
+            releaseDate?: string;
+            description?: string;
+            genres?: string[];
+            artworkUrl100?: string;
+          }>;
+        };
+        return (data.results || [])
+          .filter((item) => item.trackName)
+          .map((item) => ({
+            key: `apple:${country}:${item.trackId || item.trackName}`,
+            title: cleanSingleLineMetadata(item.trackName) || queryTerm,
+            author: cleanSingleLineMetadata(item.artistName) || 'Unknown Author',
+            publishedYear: item.releaseDate ? item.releaseDate.slice(0, 4) : undefined,
+            description: cleanMetadataDescription(item.description) || undefined,
+            coverUrl: item.artworkUrl100 ? item.artworkUrl100.replace('100x100bb', '600x600bb') : undefined,
+            thumbUrl: item.artworkUrl100 || undefined,
+            subjects: item.genres?.filter((g) => g.toLowerCase() !== 'books').slice(0, 4).map((s) => cleanSingleLineMetadata(s)).filter(Boolean),
+            source: 'Apple Books',
+          }));
+      } catch {
+        return [];
+      }
+    };
+
+    // 5. Google Books (with graceful fallback on quota)
+    const fetchGoogleBooks = async (queryTerm: string): Promise<SearchCandidate[]> => {
+      try {
+        const keyParam = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : '';
+        const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(queryTerm)}&maxResults=8&printType=books${keyParam}`;
+        const response = await fetch(url, {
+          headers: { 'User-Agent': 'WebBooks/1.0' },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!response.ok) return [];
+        const data = (await response.json()) as {
+          items?: Array<{
+            id?: string;
+            volumeInfo?: {
+              title?: string;
+              authors?: string[];
+              publishedDate?: string;
+              publisher?: string;
+              description?: string;
+              categories?: string[];
+              language?: string;
+              industryIdentifiers?: Array<{ type: string; identifier: string }>;
+              imageLinks?: { thumbnail?: string; smallThumbnail?: string; medium?: string; large?: string };
+            };
+          }>;
+        };
+        return (data.items || []).map((item) => {
+          const info = item.volumeInfo || {};
+          const isbnObj = info.industryIdentifiers?.find((id) => id.type.includes('ISBN'));
+          let rawThumb = info.imageLinks?.large || info.imageLinks?.medium || info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail;
+          if (rawThumb) {
+            rawThumb = rawThumb.replace(/^http:\/\//i, 'https:\/\/').replace('&edge=curl', '').replace('zoom=1', 'zoom=2');
+          }
+          return {
+            key: `gbooks:${item.id || info.title}`,
+            title: cleanSingleLineMetadata(info.title) || queryTerm,
+            author: cleanSingleLineMetadata(info.authors?.[0]) || 'Unknown Author',
+            publishedYear: info.publishedDate ? info.publishedDate.slice(0, 4) : undefined,
+            publisher: cleanSingleLineMetadata(info.publisher) || undefined,
+            isbn: isbnObj?.identifier,
+            language: info.language || (hasCyrillic ? 'ru' : 'en'),
+            description: cleanMetadataDescription(info.description) || undefined,
+            coverUrl: rawThumb,
+            thumbUrl: rawThumb,
+            subjects: info.categories?.slice(0, 4).map((s) => cleanSingleLineMetadata(s)).filter(Boolean),
+            source: 'Google Books',
+          };
+        });
+      } catch {
+        return [];
+      }
     };
 
     try {
-      // Execute multi-strategy search across Open Library, Apple Books, and Google Books
-      const [r1, r2, r3, r4] = await Promise.allSettled([
+      const searchTasks: Promise<SearchCandidate[]>[] = [
         fetchOpenLibrary(cleanQ),
-        fetchAppleBooks(cleanQ),
-        fetchGoogleBooks(titleOnly),
-        fetchOpenLibrary(authorOnly),
-      ]);
+        fetchInternetArchive(cleanQ),
+        fetchAppleBooks(cleanQ, hasCyrillic ? 'ru' : 'us'),
+        fetchWikipedia(cleanQ, hasCyrillic ? 'ru' : 'en'),
+        fetchGoogleBooks(cleanQ),
+      ];
 
-      const list1 = r1.status === 'fulfilled' ? r1.value : [];
-      const list2 = r2.status === 'fulfilled' ? r2.value : [];
-      const list3 = r3.status === 'fulfilled' ? r3.value : [];
-      const list4 = r4.status === 'fulfilled' ? r4.value : [];
-      const allFailed = r1.status === 'rejected' && r2.status === 'rejected' && r3.status === 'rejected';
+      if (hasCyrillic) {
+        searchTasks.push(fetchWikipedia(cleanQ, 'en'));
+      } else {
+        searchTasks.push(fetchAppleBooks(cleanQ, 'us'));
+      }
+
+      const settled = await Promise.allSettled(searchTasks);
+      const allLists = settled.map((s) => (s.status === 'fulfilled' ? s.value : []));
+      const combined = allLists.flat();
 
       const merged: SearchCandidate[] = [];
-      const seen = new Set<string>();
-      for (const item of [...list1, ...list2, ...list3, ...list4]) {
+      const seenSignatures = new Set<string>();
+
+      for (const item of combined) {
         if (!item.title) continue;
-        const sig = `${item.title.toLowerCase().trim()}|${item.author.toLowerCase().trim()}`;
-        if (seen.has(sig)) continue;
-        seen.add(sig);
+        const normTitle = item.title.toLowerCase().trim();
+        const normAuthor = item.author.toLowerCase().trim();
+        const coverSig = item.coverUrl || 'no-cover';
+        const signature = `${normTitle}|${normAuthor}|${coverSig}`;
+
+        if (seenSignatures.has(signature)) continue;
+        seenSignatures.add(signature);
         merged.push(item);
       }
 
-      const top = merged.slice(0, 10);
+      // Prioritize items that have covers and descriptions
+      merged.sort((a, b) => {
+        const scoreA = (a.coverUrl ? 4 : 0) + (a.description ? 2 : 0) + (a.publishedYear ? 1 : 0);
+        const scoreB = (b.coverUrl ? 4 : 0) + (b.description ? 2 : 0) + (b.publishedYear ? 1 : 0);
+        return scoreB - scoreA;
+      });
+
+      const top = merged.slice(0, 24);
+
+      // Pre-fetch previews for fast rendering, while keeping coverUrl intact
       const withThumbs = await Promise.all(
         top.map(async ({ thumbUrl, ...item }) => {
           const previewSource = thumbUrl || item.coverUrl;
@@ -1179,13 +1359,13 @@ async function startServer() {
           const previewDataUrl = await fetchCoverAsDataUri(previewSource, 3500);
           return {
             ...item,
-            coverUrl: previewDataUrl ? item.coverUrl : undefined,
-            previewDataUrl,
+            coverUrl: item.coverUrl,
+            previewDataUrl: previewDataUrl || undefined,
           };
         })
       );
 
-      res.json({ results: withThumbs, offline: allFailed && withThumbs.length === 0 });
+      res.json({ results: withThumbs, offline: withThumbs.length === 0 });
     } catch {
       res.json({ results: [], offline: true });
     }
@@ -1216,9 +1396,9 @@ async function startServer() {
     const isAllowedHost =
       parsedUrl &&
       parsedUrl.protocol === 'https:' &&
-      (parsedUrl.hostname === 'covers.openlibrary.org' ||
-        /^is\d+-ssl\.mzstatic\.com$/i.test(parsedUrl.hostname) ||
-        /^[a-z0-9.-]+\.archive\.org$/i.test(parsedUrl.hostname));
+      /(\.|\/|^)(openlibrary\.org|archive\.org|wikimedia\.org|wikipedia\.org|mzstatic\.com|google\.com|googleapis\.com|googleusercontent\.com|ggpht\.com|media-amazon\.com|ssl-images-amazon\.com)$/i.test(
+        parsedUrl.hostname
+      );
 
     let buf: Buffer | null = null;
     if (isAllowedHost && parsedUrl) {

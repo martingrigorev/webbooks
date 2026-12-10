@@ -162,6 +162,19 @@ export function BookDetailModal({
     setAppliedKey(item.key);
   };
 
+  const handleApplyCoverOnly = (item: InternetMetadataResult) => {
+    const displayImg = item.previewDataUrl || item.coverUrl;
+    if (displayImg) {
+      setPreviewCoverUrl(displayImg);
+      setPendingRemoteCover({
+        url: item.coverUrl,
+        fallbackBase64: item.previewDataUrl,
+      });
+      setCoverBase64(undefined);
+      setAppliedKey(`cover:${item.key}`);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageBook) return;
@@ -562,50 +575,111 @@ export function BookDetailModal({
                 )}
 
                 {onlineResults.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pt-1">
-                    {onlineResults.map((res) => {
-                      const isApplied = appliedKey === res.key;
-                      return (
-                        <div
-                          key={res.key}
-                          className="flex items-center gap-3 p-2.5 rounded-lg bg-[var(--t-surface)] border border-[var(--t-border)]"
-                        >
-                          <div className="w-10 h-14 rounded overflow-hidden bg-[var(--t-surface-alt)] shrink-0">
-                            {res.previewDataUrl || res.coverUrl ? (
-                              <img
-                                src={res.previewDataUrl || res.coverUrl}
-                                alt={res.title}
-                                referrerPolicy="no-referrer"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="h-full w-full flex items-center justify-center text-[10px] text-[var(--t-text-muted)]">
-                                —
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-medium text-[var(--t-text)] truncate">
-                              {res.title}
-                            </div>
-                            <div className="text-[11px] text-[var(--t-text-muted)] truncate">
-                              {res.author} {res.publishedYear ? `· ${res.publishedYear}` : ''}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleApplyOnlineResult(res)}
-                            className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 transition-colors ${
-                              isApplied
-                                ? 'bg-[var(--t-accent)] text-[var(--t-accent-ink)]'
-                                : 'bg-[var(--t-surface-alt)] text-[var(--t-text)] hover:bg-[var(--t-hover-strong)]'
-                            }`}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between text-xs text-[var(--t-text-muted)] font-medium">
+                      <span>{t.bookModal.foundCandidates}</span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--t-surface-alt)] font-mono">
+                        {onlineResults.length}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto p-1 rounded-xl border border-[var(--t-border)] bg-[var(--t-surface-alt)]/30">
+                      {onlineResults.map((res) => {
+                        const isAllApplied = appliedKey === res.key;
+                        const isCoverApplied = appliedKey === `cover:${res.key}`;
+                        const hasCover = Boolean(res.previewDataUrl || res.coverUrl);
+
+                        return (
+                          <div
+                            key={res.key}
+                            className="flex items-start gap-2.5 p-2 rounded-lg bg-[var(--t-surface)] border border-[var(--t-border)] shadow-xs transition-colors hover:border-[var(--t-border-focus)]"
                           >
-                            {isApplied ? t.bookModal.applied : t.bookModal.applyMetadata}
-                          </button>
-                        </div>
-                      );
-                    })}
+                            <button
+                              type="button"
+                              onClick={() => hasCover && handleApplyCoverOnly(res)}
+                              title={hasCover ? t.bookModal.applyCoverOnly : undefined}
+                              disabled={!hasCover}
+                              className={`w-12 h-16 rounded overflow-hidden bg-[var(--t-surface-alt)] shrink-0 border border-[var(--t-border)] transition-transform ${
+                                hasCover ? 'hover:scale-105 cursor-pointer' : 'cursor-default'
+                              } ${isCoverApplied ? 'ring-2 ring-[var(--t-accent)]' : ''}`}
+                            >
+                              {hasCover ? (
+                                <img
+                                  src={res.previewDataUrl || res.coverUrl}
+                                  alt={res.title}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="h-full w-full flex items-center justify-center text-[10px] text-[var(--t-text-muted)]">
+                                  —
+                                </div>
+                              )}
+                            </button>
+
+                            <div className="min-w-0 flex-1 flex flex-col justify-between self-stretch">
+                              <div>
+                                <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                                  {res.source && (
+                                    <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.2 rounded bg-[var(--t-surface-alt)] text-[var(--t-text-muted)] border border-[var(--t-border)]">
+                                      {res.source}
+                                    </span>
+                                  )}
+                                  {res.language && (
+                                    <span className="text-[9px] uppercase font-bold text-[var(--t-text-muted)]">
+                                      [{res.language}]
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs font-semibold text-[var(--t-text)] line-clamp-1" title={res.title}>
+                                  {res.title}
+                                </div>
+                                {res.editionTitle && res.editionTitle !== res.title && (
+                                  <div className="text-[10px] text-[var(--t-text-muted)] line-clamp-1 italic">
+                                    {res.editionTitle}
+                                  </div>
+                                )}
+                                <div className="text-[11px] text-[var(--t-text-muted)] line-clamp-1">
+                                  {res.author} {res.publishedYear ? `· ${res.publishedYear}` : ''}
+                                </div>
+                                {res.publisher && (
+                                  <div className="text-[10px] text-[var(--t-text-muted)] line-clamp-1">
+                                    {res.publisher}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5 pt-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyOnlineResult(res)}
+                                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                                    isAllApplied
+                                      ? 'bg-[var(--t-accent)] text-[var(--t-accent-ink)] font-semibold'
+                                      : 'bg-[var(--t-surface-alt)] text-[var(--t-text)] hover:bg-[var(--t-hover-strong)]'
+                                  }`}
+                                >
+                                  {isAllApplied ? t.bookModal.applied : t.bookModal.applyAll}
+                                </button>
+                                {hasCover && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApplyCoverOnly(res)}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-medium border border-[var(--t-border)] transition-colors ${
+                                      isCoverApplied
+                                        ? 'bg-[var(--t-accent)] text-[var(--t-accent-ink)] font-semibold'
+                                        : 'bg-transparent text-[var(--t-text-muted)] hover:text-[var(--t-text)] hover:bg-[var(--t-surface-alt)]'
+                                    }`}
+                                  >
+                                    {isCoverApplied ? t.bookModal.applied : t.bookModal.applyCoverOnly}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
