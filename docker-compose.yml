@@ -1,0 +1,20 @@
+services:
+  webbooks:
+    image: webbooks:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: webbooks
+    restart: unless-stopped
+    ports:
+      - "3025:3025"
+    environment:
+      - NODE_ENV=production
+      - PORT=3025
+      - BOOKS_DATA_DIR=/book
+      # Optional: set a persistent secret so login sessions survive container restarts
+      # - SESSION_SECRET=replace-with-a-long-random-secret
+      # Optional: preset initial administrator password instead of interactive setup
+      # - ADMIN_PASSWORD=
+    volumes:
+      - ./book:/book
