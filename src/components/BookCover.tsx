@@ -55,8 +55,11 @@ export function BookCover({
       <ProtectedImage
         src={book.coverUrl}
         alt={`${book.title} by ${book.author}`}
+        width={compact ? 160 : 300}
+        height={compact ? 256 : 480}
         referrerPolicy="no-referrer"
         loading="lazy"
+        fetchPriority={compact ? 'low' : 'auto'}
         onFinalError={() => setImgFailed(true)}
         className="h-full w-full object-cover"
       />

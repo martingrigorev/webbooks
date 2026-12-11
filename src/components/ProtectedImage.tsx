@@ -6,7 +6,13 @@ interface ProtectedImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   onFinalError?: () => void;
 }
 
-export function ProtectedImage({ src, onFinalError, onError, ...props }: ProtectedImageProps) {
+export function ProtectedImage({
+  src,
+  onFinalError,
+  onError,
+  decoding = 'async',
+  ...props
+}: ProtectedImageProps) {
   const [resolvedSrc, setResolvedSrc] = useState(src);
   const [retriedWithBearer, setRetriedWithBearer] = useState(false);
 
@@ -52,5 +58,5 @@ export function ProtectedImage({ src, onFinalError, onError, ...props }: Protect
     onFinalError?.();
   };
 
-  return <img {...props} src={resolvedSrc} onError={handleImgError} />;
+  return <img {...props} decoding={decoding} src={resolvedSrc} onError={handleImgError} />;
 }

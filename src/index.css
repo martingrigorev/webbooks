@@ -269,6 +269,11 @@ html.midnight {
 /* =========================================================================
    3D Book Covers (optional setting — smooth & crisp transition)
    ========================================================================= */
+.book-card-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+
 .book-3d-stage {
   perspective: 960px;
   perspective-origin: 42% 50%;
@@ -285,7 +290,6 @@ html.midnight {
   transform-style: preserve-3d;
   transform: rotateY(-21deg) rotateX(1.8deg);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 .book-3d--compact {
@@ -295,12 +299,14 @@ html.midnight {
 .group:hover .book-3d,
 .book-3d-stage:hover .book-3d,
 tr:hover .book-3d {
+  will-change: transform;
   transform: rotateY(-31deg) rotateX(1.2deg) translateY(-3px) scale(1.02);
 }
 
 .group:hover .book-3d--compact,
 .book-3d-stage:hover .book-3d--compact,
 tr:hover .book-3d--compact {
+  will-change: transform;
   transform: rotateY(-28deg) rotateX(1.2deg) translateY(-1.5px) scale(1.035);
 }
 

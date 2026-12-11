@@ -93,6 +93,7 @@ export interface Book {
   sourceBookId?: string;
   ownerId?: string;
   hiddenByUserIds?: string[];
+  chaptersLoaded?: boolean;
 }
 
 export interface Bookmark {
