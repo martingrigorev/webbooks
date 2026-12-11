@@ -4,6 +4,7 @@ import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
 import type { Book, Collection, PublicUser, ReadingProgress, ShareScope } from '../types.ts';
 import { getBookProgress } from '../utils/format.ts';
+import { optimizeImageFile } from '../utils/imageOptimize.ts';
 import { BookCover } from './BookCover.tsx';
 import { ProtectedImage } from './ProtectedImage.tsx';
 
@@ -469,44 +470,12 @@ interface CollectionsViewProps {
   lang: LanguageCode;
 }
 
-async function processCollectionImage(file: File): Promise<string> {
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read image'));
-    reader.readAsDataURL(file);
-  });
-
-  // Resize/re-encode oversized photos or non-standard image MIME types via canvas
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const maxDim = 1024;
-      let { naturalWidth: w, naturalHeight: h } = img;
-      if (!w || !h) {
-        resolve(rawDataUrl);
-        return;
-      }
-      if (w > maxDim || h > maxDim) {
-        const scale = maxDim / Math.max(w, h);
-        w = Math.round(w * scale);
-        h = Math.round(h * scale);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(rawDataUrl);
-        return;
-      }
-      ctx.drawImage(img, 0, 0, w, h);
-      const keepPng = file.type === 'image/png' || file.type === 'image/webp';
-      const encoded = canvas.toDataURL(keepPng ? 'image/png' : 'image/jpeg', 0.86);
-      resolve(encoded.startsWith('data:image/') ? encoded : rawDataUrl);
-    };
-    img.onerror = () => resolve(rawDataUrl);
-    img.src = rawDataUrl;
+function processCollectionImage(file: File): Promise<string> {
+  return optimizeImageFile(file, {
+    maxWidth: 960,
+    maxHeight: 540,
+    quality: 0.82,
+    preserveTransparency: true,
   });
 }
 
@@ -722,6 +691,7 @@ export function CollectionsView({
                     <ProtectedImage
                       src={col.coverUrl}
                       alt={col.name}
+                      loading="lazy"
                       onFinalError={() =>
                         setFailedCoverMap((prev) => ({
                           ...prev,
@@ -836,6 +806,7 @@ export function CollectionsView({
                       <ProtectedImage
                         src={col.coverUrl}
                         alt={col.name}
+                        loading="lazy"
                         onFinalError={() =>
                           setFailedCoverMap((prev) => ({
                             ...prev,

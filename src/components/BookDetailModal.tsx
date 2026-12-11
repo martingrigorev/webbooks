@@ -22,6 +22,7 @@ import type {
 } from '../types.ts';
 import { getClientAuthToken } from '../utils/authToken.ts';
 import { cleanMetadataText, formatBytes, formatDuration, formatShortDate } from '../utils/format.ts';
+import { optimizeImageFile } from '../utils/imageOptimize.ts';
 import { BookCover } from './BookCover.tsx';
 
 interface BookDetailModalProps {
@@ -95,16 +96,21 @@ export function BookDetailModal({
 
   const pct = progress?.percentage || 0;
 
-  const handleCoverFile = (file?: File) => {
+  const handleCoverFile = async (file?: File) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      setCoverBase64(result);
-      setPreviewCoverUrl(result);
+    try {
+      const optimized = await optimizeImageFile(file, {
+        maxWidth: 600,
+        maxHeight: 960,
+        quality: 0.84,
+      });
+      if (!optimized) return;
+      setCoverBase64(optimized);
+      setPreviewCoverUrl(optimized);
       setPendingRemoteCover(null);
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      // Ignore unreadable image file
+    }
   };
 
   const handleSearchOnline = async () => {

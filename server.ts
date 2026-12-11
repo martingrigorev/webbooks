@@ -169,7 +169,11 @@ function sanitizePublicSnapshot(authUser?: UserAccount) {
   const snapshot = getSnapshot();
   if (!authUser) {
     return {
-      books: snapshot.books,
+      books: snapshot.books.map((b) => ({
+        ...b,
+        chapters: (b.chapters || []).map((ch) => ({ id: ch.id, title: ch.title, content: '' })),
+        chaptersLoaded: false,
+      })),
       profiles: snapshot.profiles.map((p) => ({
         id: p.id,
         name: p.name,
@@ -195,6 +199,8 @@ function sanitizePublicSnapshot(authUser?: UserAccount) {
     .map((b) => ({
       ...b,
       collectionIds: b.collectionIds.filter((cid) => accessibleColIds.has(cid)),
+      chapters: (b.chapters || []).map((ch) => ({ id: ch.id, title: ch.title, content: '' })),
+      chaptersLoaded: false,
     }));
   const accessibleBookIds = new Set(accessibleBooks.map((b) => b.id));
 
@@ -209,6 +215,10 @@ function sanitizePublicSnapshot(authUser?: UserAccount) {
       ownerId: p.ownerId,
     }));
   const accessibleProfileIds = new Set(accessibleProfiles.map((p) => p.id));
+  if (authUser.profileId) {
+    accessibleProfileIds.add(authUser.profileId);
+  }
+  accessibleProfileIds.add(authUser.id);
 
   const accessibleProgress = snapshot.progress.filter(
     (pr) => accessibleProfileIds.has(pr.profileId) && accessibleBookIds.has(pr.bookId)
@@ -927,6 +937,22 @@ async function startServer() {
     res.json({ deleted: true });
   });
 
+  // Get complete book with full chapter contents (lazy loaded when opening in reader)
+  app.get('/api/books/:id', requireAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
+    const snapshot = getSnapshot();
+    const book = snapshot.books.find((b) => b.id === req.params.id);
+    if (!book) {
+      res.status(404).json({ error: 'Book not found' });
+      return;
+    }
+    if (!canUserAccessBook(authUser, book, snapshot)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+    res.json({ book: { ...book, chaptersLoaded: true } });
+  });
+
   // Inline PDF viewer stream
   app.get('/api/books/:id/pdf', requireAuth, (req, res) => {
     const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
@@ -1555,18 +1581,25 @@ async function startServer() {
       percentage: number;
       status?: ReadingStatus;
       currentChapterIndex?: number;
+      chapterProgressFraction?: number;
       elapsedDeltaSeconds?: number;
       bookmarks?: ReadingProgress['bookmarks'];
     };
 
-    if (!body.bookId || !body.profileId) {
-      res.status(400).json({ error: 'bookId and profileId are required' });
+    if (!body.bookId) {
+      res.status(400).json({ error: 'bookId is required' });
       return;
     }
 
     const snapshot = getSnapshot();
     const book = snapshot.books.find((b) => b.id === body.bookId);
-    const profile = snapshot.profiles.find((p) => p.id === body.profileId);
+    let profile = snapshot.profiles.find((p) => p.id === body.profileId);
+    if (!profile) {
+      profile = snapshot.profiles.find(
+        (p) => p.id === authUser.profileId || p.ownerId === authUser.id
+      ) || (authUser.role === 'admin' ? snapshot.profiles[0] : undefined);
+    }
+
     if (!book || !profile) {
       res.status(404).json({ error: 'Book or profile not found' });
       return;
@@ -1576,22 +1609,30 @@ async function startServer() {
       return;
     }
 
+    const resolvedProfileId = profile.id;
     const pct = Math.max(0, Math.min(100, Math.round(body.percentage)));
     const now = new Date().toISOString();
     const idx = snapshot.progress.findIndex(
-      (p) => p.bookId === body.bookId && p.profileId === body.profileId
+      (p) => p.bookId === body.bookId && (p.profileId === resolvedProfileId || p.profileId === body.profileId)
     );
 
     const computedStatus: ReadingStatus =
       body.status || (pct >= 100 ? 'finished' : pct > 0 ? 'reading' : 'unread');
 
+    const chapterFraction =
+      typeof body.chapterProgressFraction === 'number' && !isNaN(body.chapterProgressFraction)
+        ? Math.max(0, Math.min(1, body.chapterProgressFraction))
+        : undefined;
+
     if (idx >= 0) {
       const prev = snapshot.progress[idx];
       snapshot.progress[idx] = {
         ...prev,
+        profileId: resolvedProfileId,
         percentage: pct,
         status: computedStatus,
         currentChapterIndex: body.currentChapterIndex ?? prev.currentChapterIndex,
+        chapterProgressFraction: chapterFraction !== undefined ? chapterFraction : prev.chapterProgressFraction,
         elapsedSeconds: prev.elapsedSeconds + (body.elapsedDeltaSeconds || 0),
         startedAt: prev.startedAt || (pct > 0 ? now : undefined),
         lastReadAt: now,
@@ -1601,10 +1642,11 @@ async function startServer() {
     } else {
       snapshot.progress.push({
         bookId: body.bookId,
-        profileId: body.profileId,
+        profileId: resolvedProfileId,
         percentage: pct,
         status: computedStatus,
         currentChapterIndex: body.currentChapterIndex || 0,
+        chapterProgressFraction: chapterFraction,
         elapsedSeconds: body.elapsedDeltaSeconds || 0,
         startedAt: pct > 0 ? now : undefined,
         lastReadAt: now,
@@ -1616,7 +1658,7 @@ async function startServer() {
     saveSnapshot(snapshot);
     res.json({
       progress: snapshot.progress.find(
-        (p) => p.bookId === body.bookId && p.profileId === body.profileId
+        (p) => p.bookId === body.bookId && p.profileId === resolvedProfileId
       ),
     });
   });

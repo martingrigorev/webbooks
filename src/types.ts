@@ -82,6 +82,7 @@ export interface Book {
   tags: string[];
   collectionIds: string[];
   chapters: BookChapter[];
+  chaptersLoaded?: boolean;
   wordCount: number;
   pageCount: number;
   addedAt: string;
@@ -110,6 +111,7 @@ export interface ReadingProgress {
   percentage: number;
   status: ReadingStatus;
   currentChapterIndex: number;
+  chapterProgressFraction?: number;
   elapsedSeconds: number;
   startedAt?: string;
   lastReadAt?: string;
