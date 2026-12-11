@@ -1,38 +1,19 @@
 import { Check, Copy, Share2, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthGate } from './components/AuthGate.tsx';
+import { BookDetailModal } from './components/BookDetailModal.tsx';
+import { AuthorsView, CollectionsView, SeriesView } from './components/CatalogViews.tsx';
 import { LibraryView } from './components/LibraryView.tsx';
 import { MobileInstallPrompt } from './components/MobileInstallPrompt.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 import { Sidebar, type NavSection } from './components/Sidebar.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import { UploadBookModal } from './components/UploadBookModal.tsx';
+import { UsersView } from './components/UsersView.tsx';
+import { WebReader } from './components/WebReader.tsx';
 import { usePWAInstall } from './hooks/usePWAInstall.ts';
 import type { LanguageCode } from './i18n.ts';
 import { translations } from './i18n.ts';
-
-const BookDetailModal = lazy(() =>
-  import('./components/BookDetailModal.tsx').then((m) => ({ default: m.BookDetailModal }))
-);
-const UploadBookModal = lazy(() =>
-  import('./components/UploadBookModal.tsx').then((m) => ({ default: m.UploadBookModal }))
-);
-const WebReader = lazy(() =>
-  import('./components/WebReader.tsx').then((m) => ({ default: m.WebReader }))
-);
-const SettingsView = lazy(() =>
-  import('./components/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
-);
-const UsersView = lazy(() =>
-  import('./components/UsersView.tsx').then((m) => ({ default: m.UsersView }))
-);
-const AuthorsView = lazy(() =>
-  import('./components/CatalogViews.tsx').then((m) => ({ default: m.AuthorsView }))
-);
-const SeriesView = lazy(() =>
-  import('./components/CatalogViews.tsx').then((m) => ({ default: m.SeriesView }))
-);
-const CollectionsView = lazy(() =>
-  import('./components/CatalogViews.tsx').then((m) => ({ default: m.CollectionsView }))
-);
 import type {
   AppTheme,
   AuthStatusResponse,
@@ -191,8 +172,6 @@ export default function App() {
   const [readingBookId, setReadingBookId] = useState<string | null>(null);
   const [uploadModalFiles, setUploadModalFiles] = useState<File[] | null>(null);
   const [uploadResetNonce, setUploadResetNonce] = useState(0);
-  const [hydratedBookMap, setHydratedBookMap] = useState<Record<string, Book>>({});
-  const [loadingBookId, setLoadingBookId] = useState<string | null>(null);
 
 
   const [pendingShareToken, setPendingShareToken] = useState<string | null>(() => {
@@ -322,39 +301,6 @@ export default function App() {
     },
     [authToken]
   );
-
-  const loadFullBook = useCallback(
-    async (bookId: string) => {
-      if (hydratedBookMap[bookId]?.chaptersLoaded) return hydratedBookMap[bookId];
-      setLoadingBookId(bookId);
-      try {
-        const res = await fetch(`/api/books/${encodeURIComponent(bookId)}`, {
-          credentials: 'include',
-          headers: authHeaders(),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { book: Book };
-          setHydratedBookMap((prev) => ({ ...prev, [bookId]: data.book }));
-          return data.book;
-        }
-      } catch {
-        // ignore
-      } finally {
-        setLoadingBookId((cur) => (cur === bookId ? null : cur));
-      }
-      return undefined;
-    },
-    [authHeaders, hydratedBookMap]
-  );
-
-  useEffect(() => {
-    if (readingBookId) {
-      const target = snapshot?.books.find((b) => b.id === readingBookId);
-      if (target && !target.chaptersLoaded && !hydratedBookMap[readingBookId]) {
-        void loadFullBook(readingBookId);
-      }
-    }
-  }, [readingBookId, snapshot?.books, hydratedBookMap, loadFullBook]);
 
   const loadSnapshot = useCallback(
     async (tokenOverride?: string | null) => {
@@ -544,19 +490,14 @@ export default function App() {
   );
 
   const activeProfile = useMemo(() => {
-    const pId = authUser?.profileId || snapshot?.profiles?.[0]?.id || 'profile-alex';
-    const existing = snapshot?.profiles?.find(
-      (p) => p.id === pId || p.id === authUser?.profileId || (authUser?.id && p.ownerId === authUser.id)
-    );
     return {
-      id: existing?.id || pId,
-      name: existing?.name || authUser?.displayName || authUser?.username || 'Reader',
-      avatarColor: existing?.avatarColor || '#2563EB',
-      createdAt: existing?.createdAt || authUser?.createdAt || new Date().toISOString(),
-      dailyGoalMinutes: existing?.dailyGoalMinutes || 30,
-      ownerId: existing?.ownerId || authUser?.id,
+      id: authUser?.id || 'user-admin',
+      name: authUser?.displayName || authUser?.username || 'Reader',
+      avatarColor: '#2563EB',
+      createdAt: authUser?.createdAt || new Date().toISOString(),
+      dailyGoalMinutes: 30,
     };
-  }, [authUser, snapshot?.profiles]);
+  }, [authUser]);
 
   const counts = useMemo(() => {
     if (!snapshot || !activeProfile) {
@@ -708,7 +649,6 @@ export default function App() {
     percentage: number;
     status?: ReadingStatus;
     currentChapterIndex?: number;
-    chapterProgressFraction?: number;
     elapsedDeltaSeconds?: number;
     bookmarks?: Bookmark[];
   }) => {
@@ -717,7 +657,7 @@ export default function App() {
       if (!prev) return prev;
       const now = new Date().toISOString();
       const idx = prev.progress.findIndex(
-        (p) => p.bookId === payload.bookId && (p.profileId === activeProfile.id || p.profileId === authUser?.profileId)
+        (p) => p.bookId === payload.bookId && p.profileId === activeProfile.id
       );
       const nextProgress = [...prev.progress];
       const pct = Math.max(0, Math.min(100, Math.round(payload.percentage)));
@@ -730,10 +670,6 @@ export default function App() {
           percentage: pct,
           status,
           currentChapterIndex: payload.currentChapterIndex ?? cur.currentChapterIndex,
-          chapterProgressFraction:
-            payload.chapterProgressFraction !== undefined
-              ? payload.chapterProgressFraction
-              : cur.chapterProgressFraction,
           elapsedSeconds: cur.elapsedSeconds + (payload.elapsedDeltaSeconds || 0),
           lastReadAt: now,
           bookmarks: payload.bookmarks !== undefined ? payload.bookmarks : cur.bookmarks,
@@ -745,7 +681,6 @@ export default function App() {
           percentage: pct,
           status,
           currentChapterIndex: payload.currentChapterIndex || 0,
-          chapterProgressFraction: payload.chapterProgressFraction,
           elapsedSeconds: payload.elapsedDeltaSeconds || 0,
           startedAt: now,
           lastReadAt: now,
@@ -755,34 +690,27 @@ export default function App() {
       return { ...prev, progress: nextProgress };
     });
 
-    try {
-      const res = await fetch('/api/progress', {
-        method: 'PUT',
-        credentials: 'include',
-        keepalive: true,
-        headers: authHeaders(),
-        body: JSON.stringify({
-          ...payload,
-          profileId: activeProfile.id,
-        }),
-      });
-      if (!res.ok) return;
-      const { progress } = (await res.json()) as { progress: ReadingProgress };
-      setSnapshot((prev) => {
-        if (!prev) return prev;
-        const idx = prev.progress.findIndex(
-          (p) =>
-            p.bookId === progress.bookId &&
-            (p.profileId === progress.profileId || p.profileId === activeProfile.id)
-        );
-        const nextProgress = [...prev.progress];
-        if (idx >= 0) nextProgress[idx] = progress;
-        else nextProgress.push(progress);
-        return { ...prev, progress: nextProgress };
-      });
-    } catch {
-      // background flush fallback
-    }
+    const res = await fetch('/api/progress', {
+      method: 'PUT',
+      credentials: 'include',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        ...payload,
+        profileId: activeProfile.id,
+      }),
+    });
+    if (!res.ok) return;
+    const { progress } = (await res.json()) as { progress: ReadingProgress };
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      const idx = prev.progress.findIndex(
+        (p) => p.bookId === progress.bookId && p.profileId === progress.profileId
+      );
+      const nextProgress = [...prev.progress];
+      if (idx >= 0) nextProgress[idx] = progress;
+      else nextProgress.push(progress);
+      return { ...prev, progress: nextProgress };
+    });
   };
 
   const handleCreateCollection = async (
@@ -1125,11 +1053,8 @@ export default function App() {
   const selectedBook = selectedBookId
     ? snapshot.books.find((b) => b.id === selectedBookId) || null
     : null;
-  const baseReadingBook = readingBookId
+  const readingBook = readingBookId
     ? snapshot.books.find((b) => b.id === readingBookId) || null
-    : null;
-  const readingBook = baseReadingBook
-    ? hydratedBookMap[baseReadingBook.id] || baseReadingBook
     : null;
 
   return (
@@ -1219,205 +1144,134 @@ export default function App() {
             )}
 
             {activeSection === 'authors' && (
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center p-12 text-sm text-[var(--t-text-muted)]">
-                    <div className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin mr-2" />
-                  </div>
-                }
-              >
-                <AuthorsView
-                  books={snapshot.books}
-                  onSelectAuthor={(author) => {
-                    setLibraryFilter({ type: 'author', value: author });
-                    setActiveSection('library');
-                  }}
-                  onShareScope={handleCreateShareLink}
-                  lang={lang}
-                />
-              </Suspense>
+              <AuthorsView
+                books={snapshot.books}
+                onSelectAuthor={(author) => {
+                  setLibraryFilter({ type: 'author', value: author });
+                  setActiveSection('library');
+                }}
+                onShareScope={handleCreateShareLink}
+                lang={lang}
+              />
             )}
 
             {activeSection === 'series' && (
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center p-12 text-sm text-[var(--t-text-muted)]">
-                    <div className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin mr-2" />
-                  </div>
-                }
-              >
-                <SeriesView
-                  books={snapshot.books}
-                  progress={snapshot.progress}
-                  activeProfileId={activeProfile.id}
-                  onSelectSeries={(series) => {
-                    setLibraryFilter({ type: 'series', value: series });
-                    setActiveSection('library');
-                  }}
-                  onOpenBook={(book) => setSelectedBookId(book.id)}
-                  onShareScope={handleCreateShareLink}
-                  lang={lang}
-                />
-              </Suspense>
+              <SeriesView
+                books={snapshot.books}
+                progress={snapshot.progress}
+                activeProfileId={activeProfile.id}
+                onSelectSeries={(series) => {
+                  setLibraryFilter({ type: 'series', value: series });
+                  setActiveSection('library');
+                }}
+                onOpenBook={(book) => setSelectedBookId(book.id)}
+                onShareScope={handleCreateShareLink}
+                lang={lang}
+              />
             )}
 
             {activeSection === 'collections' && (
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center p-12 text-sm text-[var(--t-text-muted)]">
-                    <div className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin mr-2" />
-                  </div>
-                }
-              >
-                <CollectionsView
-                  collections={snapshot.collections}
-                  books={snapshot.books}
-                  currentUser={authUser}
-                  onCreateCollection={handleCreateCollection}
-                  onUpdateCollection={handleUpdateCollection}
-                  onDeleteCollection={handleDeleteCollection}
-                  onSelectCollection={(col) => {
-                    setLibraryFilter({ type: 'collection', value: col });
-                    setActiveSection('library');
-                  }}
-                  onShareScope={handleCreateShareLink}
-                  lang={lang}
-                />
-              </Suspense>
+              <CollectionsView
+                collections={snapshot.collections}
+                books={snapshot.books}
+                currentUser={authUser}
+                onCreateCollection={handleCreateCollection}
+                onUpdateCollection={handleUpdateCollection}
+                onDeleteCollection={handleDeleteCollection}
+                onSelectCollection={(col) => {
+                  setLibraryFilter({ type: 'collection', value: col });
+                  setActiveSection('library');
+                }}
+                onShareScope={handleCreateShareLink}
+                lang={lang}
+              />
             )}
 
             {activeSection === 'users' && authUser.role === 'admin' && (
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center p-12 text-sm text-[var(--t-text-muted)]">
-                    <div className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin mr-2" />
-                  </div>
-                }
-              >
-                <UsersView
-                  authToken={authToken}
-                  currentUser={authUser}
-                  onUserCreated={() => loadSnapshot(null)}
-                  lang={lang}
-                />
-              </Suspense>
+              <UsersView
+                authToken={authToken}
+                currentUser={authUser}
+                onUserCreated={() => loadSnapshot(null)}
+                lang={lang}
+              />
             )}
 
             {activeSection === 'settings' && (
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center p-12 text-sm text-[var(--t-text-muted)]">
-                    <div className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin mr-2" />
-                  </div>
-                }
-              >
-                <SettingsView
-                  books={snapshot.books}
-                  progress={snapshot.progress}
-                  activeProfile={activeProfile}
-                  appTheme={appTheme}
-                  onSetTheme={setAppTheme}
-                  lang={lang}
-                  onSetLang={handleSelectLang}
-                  appFontId={appFontId}
-                  onSetAppFont={setAppFontId}
-                  enable3DEffects={enable3DEffects}
-                  onSetEnable3DEffects={setEnable3DEffects}
-                  gridPrefs={gridPrefs}
-                  onSetGridPrefs={setGridPrefs}
-                  onResetStats={handleResetStats}
-                  onWipeLibrary={handleWipeLibrary}
-                  appName={appName}
-                  onSaveAppName={handleSaveAppName}
-                  onExportFullBackup={handleExportFullBackup}
-                  onRestoreFullBackup={handleRestoreFullBackup}
-                  isAdmin={authUser.role === 'admin'}
-                  pwaInstall={{
-                    isMobile: pwaInstall.isMobile,
-                    isInstalled: pwaInstall.isInstalled,
-                    hasNativePrompt: pwaInstall.hasNativePrompt,
-                    isIOS: pwaInstall.isIOS,
-                    showGuide: pwaInstall.showGuide,
-                    onInstall: () => void pwaInstall.triggerInstall(),
-                  }}
-                />
-              </Suspense>
+              <SettingsView
+                books={snapshot.books}
+                progress={snapshot.progress}
+                activeProfile={activeProfile}
+                appTheme={appTheme}
+                onSetTheme={setAppTheme}
+                lang={lang}
+                onSetLang={handleSelectLang}
+                appFontId={appFontId}
+                onSetAppFont={setAppFontId}
+                enable3DEffects={enable3DEffects}
+                onSetEnable3DEffects={setEnable3DEffects}
+                gridPrefs={gridPrefs}
+                onSetGridPrefs={setGridPrefs}
+                onResetStats={handleResetStats}
+                onWipeLibrary={handleWipeLibrary}
+                appName={appName}
+                onSaveAppName={handleSaveAppName}
+                onExportFullBackup={handleExportFullBackup}
+                onRestoreFullBackup={handleRestoreFullBackup}
+                isAdmin={authUser.role === 'admin'}
+                pwaInstall={{
+                  isMobile: pwaInstall.isMobile,
+                  isInstalled: pwaInstall.isInstalled,
+                  hasNativePrompt: pwaInstall.hasNativePrompt,
+                  isIOS: pwaInstall.isIOS,
+                  showGuide: pwaInstall.showGuide,
+                  onInstall: () => void pwaInstall.triggerInstall(),
+                }}
+              />
             )}
           </main>
         </div>
 
         {selectedBook && (
-          <Suspense fallback={null}>
-            <BookDetailModal
-              book={selectedBook}
-              progress={getBookProgress(
-                snapshot.progress,
-                selectedBook.id,
-                activeProfile.id,
-                authUser?.profileId
-              )}
-              collections={snapshot.collections}
-              currentUser={authUser}
-              onClose={() => setSelectedBookId(null)}
-              onReadNow={(book) => {
-                setSelectedBookId(null);
-                setReadingBookId(book.id);
-              }}
-              onSaveMetadata={handleSaveMetadata}
-              onImportCoverUrl={handleImportCoverUrl}
-              onUpdateProgress={(bookId, percentage, status) =>
-                handleUpdateProgress({ bookId, percentage, status })
-              }
-              onDeleteBook={handleDeleteBook}
-              onShareBook={(bookId) => handleCreateShareLink('book', bookId, selectedBook.title)}
-              lang={lang}
-            />
-          </Suspense>
+          <BookDetailModal
+            book={selectedBook}
+            progress={getBookProgress(snapshot.progress, selectedBook.id, activeProfile.id)}
+            collections={snapshot.collections}
+            currentUser={authUser}
+            onClose={() => setSelectedBookId(null)}
+            onReadNow={(book) => {
+              setSelectedBookId(null);
+              setReadingBookId(book.id);
+            }}
+            onSaveMetadata={handleSaveMetadata}
+            onImportCoverUrl={handleImportCoverUrl}
+            onUpdateProgress={(bookId, percentage, status) =>
+              handleUpdateProgress({ bookId, percentage, status })
+            }
+            onDeleteBook={handleDeleteBook}
+            onShareBook={(bookId) => handleCreateShareLink('book', bookId, selectedBook.title)}
+            lang={lang}
+          />
         )}
 
-        {readingBookId && (!readingBook || (!readingBook.chaptersLoaded && readingBook.format !== 'PDF')) ? (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--t-bg)]">
-            <div className="space-y-3 text-center">
-              <div className="h-6 w-6 rounded-full border-2 border-[var(--t-text)] border-t-transparent animate-spin mx-auto" />
-              <div className="text-xs font-medium text-[var(--t-text-muted)]">
-                {lang === 'ru' ? 'Открытие книги…' : lang === 'es' ? 'Abriendo libro…' : 'Opening book…'}
-              </div>
-            </div>
-          </div>
-        ) : readingBook ? (
-          <Suspense
-            fallback={
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--t-bg)]">
-                <div className="h-6 w-6 rounded-full border-2 border-[var(--t-text)] border-t-transparent animate-spin" />
-              </div>
-            }
-          >
-            <WebReader
-              book={readingBook}
-              progress={getBookProgress(
-                snapshot.progress,
-                readingBook.id,
-                activeProfile.id,
-                authUser?.profileId
-              )}
-              onSaveProgress={handleUpdateProgress}
-              onExit={() => setReadingBookId(null)}
-              lang={lang}
-              enable3DEffects={enable3DEffects}
-            />
-          </Suspense>
-        ) : null}
+        {readingBook && (
+          <WebReader
+            book={readingBook}
+            progress={getBookProgress(snapshot.progress, readingBook.id, activeProfile.id)}
+            onSaveProgress={handleUpdateProgress}
+            onExit={() => setReadingBookId(null)}
+            lang={lang}
+            enable3DEffects={enable3DEffects}
+          />
+        )}
 
         {uploadModalFiles !== null && (
-          <Suspense fallback={null}>
-            <UploadBookModal
-              collections={snapshot.collections}
-              initialFiles={uploadModalFiles}
-              onUpload={handleUploadBook}
-              onClose={() => setUploadModalFiles(null)}
-              lang={lang}
-            />
-          </Suspense>
+          <UploadBookModal
+            collections={snapshot.collections}
+            initialFiles={uploadModalFiles}
+            onUpload={handleUploadBook}
+            onClose={() => setUploadModalFiles(null)}
+            lang={lang}
+          />
         )}
 
 

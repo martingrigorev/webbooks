@@ -1,5 +1,5 @@
 import { BookOpen, Info, LayoutGrid, List, SlidersHorizontal, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
 import type { Book, BookFormat, GridPrefs, ReadingProgress, ReadingStatus } from '../types.ts';

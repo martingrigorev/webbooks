@@ -46,7 +46,6 @@ interface WebReaderProps {
     percentage: number;
     status?: ReadingStatus;
     currentChapterIndex: number;
-    chapterProgressFraction?: number;
     elapsedDeltaSeconds?: number;
     bookmarks?: Bookmark[];
   }) => Promise<void>;
@@ -251,13 +250,6 @@ export function WebReader({
 
   const initialResume = useMemo(() => {
     const savedCh = Math.min(book.chapters.length - 1, Math.max(0, progress?.currentChapterIndex || 0));
-    const savedFraction =
-      typeof progress?.chapterProgressFraction === 'number' && !isNaN(progress.chapterProgressFraction)
-        ? Math.max(0, Math.min(1, progress.chapterProgressFraction))
-        : null;
-    if (savedFraction !== null) {
-      return { chapterIndex: savedCh, inChapterFraction: savedFraction };
-    }
     const savedPct = Math.max(0, Math.min(100, progress?.percentage || 0));
     if (savedPct <= 0 || chapterWeights.length === 0) {
       return { chapterIndex: savedCh, inChapterFraction: null as number | null };
@@ -352,13 +344,11 @@ export function WebReader({
     bookId: string;
     chapterIndex: number;
     pct: number;
-    chapterProgressFraction: number;
     onSaveProgress: typeof onSaveProgress;
   }>({
     bookId: book.id,
     chapterIndex,
     pct: progress?.percentage || 0,
-    chapterProgressFraction: initialResume.inChapterFraction ?? 0,
     onSaveProgress,
   });
   const readerRootRef = useRef<HTMLDivElement>(null);
@@ -486,20 +476,6 @@ export function WebReader({
       } catch {
         // ignore
       }
-    }
-    const deltaSec = Math.max(0, Math.round((Date.now() - sessionStartRef.current) / 1000));
-    const { bookId, chapterIndex: chIdx, pct, chapterProgressFraction: chFrac, onSaveProgress: save } = latestProgressRef.current;
-    try {
-      await save({
-        bookId,
-        percentage: pct,
-        status: pct >= 100 ? 'finished' : 'reading',
-        currentChapterIndex: chIdx,
-        chapterProgressFraction: chFrac,
-        elapsedDeltaSeconds: deltaSec,
-      });
-    } catch {
-      // ignore
     }
     onExit();
   }, [onExit]);
@@ -823,59 +799,36 @@ export function WebReader({
       bookId: book.id,
       chapterIndex,
       pct: computedPct,
-      chapterProgressFraction: inChapterFraction,
       onSaveProgress,
     };
-  }, [book.id, chapterIndex, computedPct, inChapterFraction, onSaveProgress]);
+  }, [book.id, chapterIndex, computedPct, onSaveProgress]);
 
   useEffect(() => {
     if (!userNavigatedRef.current) return;
     const timer = window.setTimeout(() => {
-      const { bookId, chapterIndex: chIdx, pct, chapterProgressFraction: chFrac, onSaveProgress: save } = latestProgressRef.current;
+      const { bookId, chapterIndex: chIdx, pct, onSaveProgress: save } = latestProgressRef.current;
       void save({
         bookId,
         percentage: pct,
         status: pct >= 100 ? 'finished' : 'reading',
         currentChapterIndex: chIdx,
-        chapterProgressFraction: chFrac,
       });
-    }, 800);
+    }, 900);
     return () => window.clearTimeout(timer);
-  }, [chapterIndex, computedPct, safePageIndex, scrollFraction]);
+  }, [chapterIndex, computedPct]);
 
   useEffect(() => {
-    const flushSave = () => {
+    return () => {
+      if (manualExitRef.current) return;
       const deltaSec = Math.max(0, Math.round((Date.now() - sessionStartRef.current) / 1000));
-      const { bookId, chapterIndex: chIdx, pct, chapterProgressFraction: chFrac, onSaveProgress: save } = latestProgressRef.current;
+      const { bookId, chapterIndex: chIdx, pct, onSaveProgress: save } = latestProgressRef.current;
       void save({
         bookId,
         percentage: pct,
         status: pct >= 100 ? 'finished' : 'reading',
         currentChapterIndex: chIdx,
-        chapterProgressFraction: chFrac,
         elapsedDeltaSeconds: deltaSec,
       });
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        flushSave();
-      }
-    };
-
-    const handlePageHide = () => {
-      flushSave();
-    };
-
-    window.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handlePageHide);
-
-    return () => {
-      window.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handlePageHide);
-      flushSave();
     };
   }, []);
 
@@ -895,13 +848,11 @@ export function WebReader({
           : nextIdx === chapterIndex
           ? latestProgressRef.current.pct
           : estimatedChapterStartPct;
-      const chFrac = nextIdx === chapterIndex ? latestProgressRef.current.chapterProgressFraction : 0;
       await onSaveProgress({
         bookId: book.id,
         percentage: pct,
         status: statusOverride || (pct >= 100 ? 'finished' : 'reading'),
         currentChapterIndex: nextIdx,
-        chapterProgressFraction: chFrac,
         elapsedDeltaSeconds: deltaSec,
       });
       setSyncBadge(true);

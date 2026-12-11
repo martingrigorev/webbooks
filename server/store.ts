@@ -2,8 +2,14 @@ import fs from 'fs';
 import path from 'path';
 import type { LibrarySnapshot } from '../src/types.ts';
 import { ensureAdminBootstrap } from './auth.ts';
-import { resolveBookRootDir } from './paths.ts';
 import { createInitialSnapshot, importDefaultBooksFromTmp } from './seedData.ts';
+
+function resolveBookRootDir(): string {
+  const envDir = process.env.BOOKS_DATA_DIR?.trim();
+  if (envDir) return path.resolve(envDir);
+  if (fs.existsSync('/book')) return '/book';
+  return path.resolve(process.cwd(), 'book');
+}
 
 const BOOK_DIR = resolveBookRootDir();
 const FILES_DIR = path.join(BOOK_DIR, 'files');
@@ -146,7 +152,7 @@ export function saveSnapshot(snapshot: LibrarySnapshot): void {
   ensureDirs();
   cachedSnapshot = snapshot;
   const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(snapshot), 'utf-8');
+  fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), 'utf-8');
   fs.renameSync(tmpPath, DB_PATH);
 }
 
@@ -203,16 +209,6 @@ export function saveUploadedFile(filename: string, buffer: Buffer): string {
   return safeName;
 }
 
-export function getConfinedFilePath(filename: string): string | null {
-  const fullPath = resolveConfinedFile(filename);
-  if (!fullPath || !fs.existsSync(fullPath)) return null;
-  try {
-    return fs.statSync(fullPath).isFile() ? fullPath : null;
-  } catch {
-    return null;
-  }
-}
-
 export function readUploadedFile(filename: string): Buffer | null {
   const fullPath = resolveConfinedFile(filename);
   if (!fullPath || !fs.existsSync(fullPath)) return null;
@@ -229,7 +225,6 @@ export function deleteUploadedFile(filename: string): void {
 export function listStoredFiles(): string[] {
   ensureDirs();
   return fs.readdirSync(FILES_DIR).filter((entry) => {
-    if (entry.startsWith('.')) return false;
     const fullPath = resolveConfinedFile(entry);
     return Boolean(fullPath && fs.statSync(fullPath).isFile());
   });
