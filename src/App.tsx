@@ -33,9 +33,11 @@ import { getAppUiFont } from './utils/appFonts.ts';
 import { setClientAuthToken } from './utils/authToken.ts';
 import {
   applyAutoThemeTokens,
+  applyWindowFrameTheme,
   clearAutoThemeTokens,
   getSystemPrefersDark,
   getThemeMetaColor,
+  isAppThemeDark,
 } from './utils/autoTheme.ts';
 import {
   DisplayPrefsContext,
@@ -424,13 +426,15 @@ export default function App() {
       clearAutoThemeTokens();
     }
 
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) {
-      themeMeta.setAttribute('content', getThemeMetaColor(appTheme, systemDark));
+    if (!readingBookId) {
+      applyWindowFrameTheme(
+        getThemeMetaColor(appTheme, systemDark),
+        isAppThemeDark(appTheme, systemDark)
+      );
     }
 
     localStorage.setItem('webbooks_theme', appTheme);
-  }, [appTheme, systemDark, autoProbeTick]);
+  }, [appTheme, systemDark, autoProbeTick, readingBookId]);
 
   useEffect(() => {
     localStorage.setItem(ENABLE_3D_KEY, enable3DEffects ? 'true' : 'false');

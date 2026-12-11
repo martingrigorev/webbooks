@@ -5,7 +5,7 @@
       "id": "profile-alex",
       "name": "Alex",
       "avatarColor": "#2563EB",
-      "createdAt": "2026-12-10T12:27:14.137Z",
+      "createdAt": "2026-12-11T09:15:45.719Z",
       "dailyGoalMinutes": 30
     }
   ],
@@ -59,8 +59,6 @@
   ],
   "books": [],
   "progress": [],
-  "bookmarks": [],
-  "syncLogs": [],
   "users": [
     {
       "id": "user-admin",
@@ -71,7 +69,7 @@
       "mustChangePassword": true,
       "profileId": "profile-alex",
       "sharesAdminLibrary": true,
-      "createdAt": "2026-12-10T12:27:14.138Z"
+      "createdAt": "2026-12-11T09:15:45.720Z"
     }
   ],
   "adminConfigured": false

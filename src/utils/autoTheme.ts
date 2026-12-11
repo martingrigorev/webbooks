@@ -482,9 +482,51 @@ const STATIC_THEME_COLORS: Record<Exclude<AppTheme, 'auto'>, string> = {
   midnight: '#080C17',
 };
 
+const DARK_APP_THEMES = new Set<AppTheme>(['dark', 'monokai', 'dracula', 'nord', 'midnight']);
+
+export function isAppThemeDark(theme: AppTheme, systemDark: boolean): boolean {
+  if (theme === 'auto') return systemDark;
+  return DARK_APP_THEMES.has(theme);
+}
+
 export function getThemeMetaColor(theme: AppTheme, systemDark: boolean): string {
   if (theme === 'auto') {
     return toHex(resolveAdaptivePalette(systemDark).bg);
   }
   return STATIC_THEME_COLORS[theme] || '#171717';
 }
+
+export function getAutoReaderHexColors(isDark: boolean): { outerHex: string; sheetHex: string } {
+  const p = resolveAdaptivePalette(isDark);
+  const outerBg = p.platform === 'desktop' && !isDark ? ([240, 239, 234] as RgbTuple) : p.bg;
+  const sheetBg = p.platform === 'desktop' && !isDark ? ([252, 252, 250] as RgbTuple) : p.surface;
+  return { outerHex: toHex(outerBg), sheetHex: toHex(sheetBg) };
+}
+
+export function applyWindowFrameTheme(color: string, isDark: boolean): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.style.backgroundColor = color;
+  root.style.colorScheme = isDark ? 'dark' : 'light';
+  if (document.body) {
+    document.body.style.backgroundColor = color;
+  }
+
+  let themeMetas = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
+  if (themeMetas.length === 0) {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'theme-color');
+    document.head.appendChild(meta);
+    themeMetas = [meta];
+  }
+  for (const meta of themeMetas) {
+    meta.removeAttribute('media');
+    meta.setAttribute('content', color);
+  }
+
+  const appleBar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (appleBar) {
+    appleBar.setAttribute('content', isDark ? 'black-translucent' : 'default');
+  }
+}
+

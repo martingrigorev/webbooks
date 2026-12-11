@@ -195,4 +195,5 @@ export interface InternetMetadataResult {
   subjects?: string[];
   source?: string;
   editionTitle?: string;
+  coverOnly?: boolean;
 }

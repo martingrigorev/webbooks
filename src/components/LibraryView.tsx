@@ -1,4 +1,4 @@
-import { BookOpen, LayoutGrid, List, SlidersHorizontal, Upload } from 'lucide-react';
+import { BookOpen, Info, LayoutGrid, List, SlidersHorizontal, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
@@ -217,7 +217,7 @@ export function LibraryView({
                         : 'w-16 sm:w-20'
                     }`}
                   >
-                    <BookCover book={book} compact={!isStackedCard} />
+                    <BookCover book={book} compact={!isStackedCard} progressPct={pct} />
                   </button>
                   <div className="flex flex-col justify-between min-w-0 flex-1 py-0.5">
                     <div>
@@ -395,42 +395,32 @@ export function LibraryView({
                 <article key={book.id} className="group flex flex-col">
                   <BookCover
                     book={book}
+                    progressPct={pct}
                     onCoverClick={() => onReadBook(book)}
                     coverAriaLabel={`${t.library.read}: ${book.title}`}
                     overlay={
-                      <>
-                        <div className="hidden sm:flex pointer-events-none absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/80 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-150 items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onReadBook(book)}
-                            className="pointer-events-auto px-2.5 py-1 rounded-md bg-white text-neutral-900 text-xs font-medium hover:bg-neutral-100 transition-colors whitespace-nowrap"
-                          >
-                            {t.library.read}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenBook(book)}
-                            className="pointer-events-auto px-2.5 py-1 rounded-md bg-black/75 text-white text-xs font-medium hover:bg-black transition-colors whitespace-nowrap"
-                          >
-                            {t.library.details}
-                          </button>
-                        </div>
-
-                        {pct > 0 && (
-                          <div className="absolute inset-x-0 bottom-0 h-1 bg-[var(--t-track)]/95">
-                            <div
-                              className={`h-full transition-all duration-200 ${
-                                pct >= 100 ? 'bg-[var(--t-progress-done)]' : 'bg-[var(--t-accent)]'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        )}
-                      </>
+                      <div className="hidden sm:flex pointer-events-none absolute inset-x-0 bottom-1.5 px-2 py-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150 items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onReadBook(book)}
+                          className="pointer-events-auto inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--t-accent)] hover:bg-[var(--t-accent-hover)] text-[var(--t-accent-ink)] text-[11px] font-semibold shadow-[0_4px_14px_rgba(0,0,0,0.32)] ring-1 ring-white/20 transition-colors whitespace-nowrap"
+                        >
+                          {!isCompactDesktop && <BookOpen className="h-3 w-3 shrink-0" />}
+                          <span>{t.library.read}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenBook(book)}
+                          className="pointer-events-auto inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--t-surface)]/95 hover:bg-[var(--t-surface)] text-[var(--t-text)] text-[11px] font-semibold border border-[var(--t-border)] shadow-[0_4px_14px_rgba(0,0,0,0.28)] backdrop-blur-sm transition-colors whitespace-nowrap"
+                        >
+                          {!isCompactDesktop && <Info className="h-3 w-3 shrink-0" />}
+                          <span>{t.library.details}</span>
+                        </button>
+                      </div>
                     }
                   />
 
-                  <div className="mt-2 space-y-0.5 px-1">
+                  <div className="mt-2 space-y-1 px-1">
                     <div className="flex items-start justify-between gap-1">
                       <button
                         type="button"
@@ -451,22 +441,48 @@ export function LibraryView({
                       {book.series ? ` · ${book.series}${book.seriesIndex ? ` #${book.seriesIndex}` : ''}` : ''}
                     </p>
                     <div
-                      className={`flex items-center justify-between text-[var(--t-text-muted)] font-mono tabular-nums ${
+                      className={`flex items-center justify-between gap-1.5 text-[var(--t-text-muted)] font-mono tabular-nums ${
                         isCompactMobile ? 'text-[10px]' : 'text-xs'
                       } ${isCompactDesktop ? 'md:text-[11px]' : 'md:text-xs'}`}
                     >
                       <span className="truncate">
                         {book.format} · {book.pageCount} {t.library.pages}
-                        {pct > 0 ? ` · ${pct}%` : ''}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onOpenBook(book)}
-                        className="sm:hidden text-[11px] font-sans font-medium text-[var(--t-text-secondary)] underline shrink-0 ml-1"
-                      >
-                        {t.library.details}
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {pct > 0 && (
+                          <span
+                            className={`font-medium ${
+                              pct >= 100 ? 'text-[var(--t-progress-done)]' : 'text-[var(--t-text)]'
+                            }`}
+                          >
+                            {pct}%
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenBook(book)}
+                          className="sm:hidden text-[11px] font-sans font-medium text-[var(--t-text-secondary)] underline shrink-0"
+                        >
+                          {t.library.details}
+                        </button>
+                      </div>
                     </div>
+                    {pct > 0 && (
+                      <div
+                        className="h-1 w-full rounded-full bg-[var(--t-track)] overflow-hidden"
+                        role="progressbar"
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all duration-200 ${
+                            pct >= 100 ? 'bg-[var(--t-progress-done)]' : 'bg-[var(--t-accent)]'
+                          }`}
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 </article>
               );
@@ -501,6 +517,7 @@ export function LibraryView({
                             <BookCover
                               book={book}
                               compact
+                              progressPct={pct}
                               onCoverClick={() => onReadBook(book)}
                               coverAriaLabel={`${t.library.read}: ${book.title}`}
                             />
@@ -527,7 +544,19 @@ export function LibraryView({
                         {formatBytes(book.fileSizeBytes)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[var(--t-text)]">
-                        {pct}%
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <div className="hidden sm:block w-14 h-1.5 rounded-full bg-[var(--t-track)] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-200 ${
+                                pct >= 100 ? 'bg-[var(--t-progress-done)]' : 'bg-[var(--t-accent)]'
+                              }`}
+                              style={{ width: `${Math.min(100, pct)}%` }}
+                            />
+                          </div>
+                          <span className={pct >= 100 ? 'text-[var(--t-progress-done)] font-medium' : ''}>
+                            {pct}%
+                          </span>
+                        </div>
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <button

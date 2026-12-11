@@ -156,17 +156,14 @@ export function AuthGate({
 
         {isFirstStart ? (
           <form onSubmit={handleBootstrapAdmin} className="space-y-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--t-text-muted)]">
-                <KeyRound className="h-3.5 w-3.5" />
-                admin
-              </div>
-              <h1 className="font-display text-xl font-semibold text-[var(--t-text)]">
+            <div className="flex items-center justify-between">
+              <h1 className="font-display text-lg font-semibold text-[var(--t-text)]">
                 {t.auth.firstStartTitle}
               </h1>
-              <p className="text-xs text-[var(--t-text-muted)] leading-relaxed">
-                {t.auth.firstStartDesc.replace('WebBooks', brandName)}
-              </p>
+              <span className="inline-flex items-center gap-1 text-xs font-mono text-[var(--t-text-muted)]">
+                <KeyRound className="h-3.5 w-3.5" />
+                admin
+              </span>
             </div>
 
             <div>
@@ -211,17 +208,14 @@ export function AuthGate({
           </form>
         ) : isForcedChange ? (
           <form onSubmit={handleForceChangePassword} className="space-y-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--t-text-muted)]">
-                <Lock className="h-3.5 w-3.5" />
-                {mustChangeUser?.username}
-              </div>
-              <h1 className="font-display text-xl font-semibold text-[var(--t-text)]">
+            <div className="flex items-center justify-between">
+              <h1 className="font-display text-lg font-semibold text-[var(--t-text)]">
                 {t.auth.changePassTitle}
               </h1>
-              <p className="text-xs text-[var(--t-text-muted)] leading-relaxed">
-                {t.auth.changePassDesc}
-              </p>
+              <span className="inline-flex items-center gap-1 text-xs font-mono text-[var(--t-text-muted)]">
+                <Lock className="h-3.5 w-3.5" />
+                {mustChangeUser?.username}
+              </span>
             </div>
 
             <div>
@@ -266,14 +260,9 @@ export function AuthGate({
           </form>
         ) : (
           <form onSubmit={handleLogin} className="space-y-4">
-            <div className="space-y-1">
-              <h1 className="font-display text-xl font-semibold text-[var(--t-text)]">
-                {t.auth.loginTitle.replace('WebBooks', brandName)}
-              </h1>
-              <p className="text-xs text-[var(--t-text-muted)] leading-relaxed">
-                {t.auth.loginDesc}
-              </p>
-            </div>
+            <h1 className="font-display text-lg font-semibold text-[var(--t-text)]">
+              {t.auth.loginTitle}
+            </h1>
 
             <div>
               <label className="block text-xs font-medium text-[var(--t-text-muted)] mb-1">

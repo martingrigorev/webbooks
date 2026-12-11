@@ -38,7 +38,7 @@ cd webbooks
 docker compose up -d --build
 ```
 
-2. Open `http://localhost:3025` in your browser and create the initial **admin** password on the setup screen.
+2. Open `http://localhost:3026` in your browser and create the initial **admin** password on the setup screen.
 
 All books, covers, and database data are persisted automatically in `./book` (`BOOKS_DATA_DIR=/book`).
 
@@ -48,7 +48,7 @@ You can customize these inside `docker-compose.yml` or an `.env` file (see `.env
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `3025` | HTTP port inside the container |
+| `PORT` | `3026` | HTTP port inside the container |
 | `BOOKS_DATA_DIR` | `/book` | Directory storing `books-db.json` and uploaded files |
 | `SESSION_SECRET` | random per boot | Persistent secret so login sessions survive container restarts |
 | `ADMIN_PASSWORD` | — | Optional preconfigured password for `admin` |

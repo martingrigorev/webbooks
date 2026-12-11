@@ -7,10 +7,10 @@ services:
     container_name: webbooks
     restart: unless-stopped
     ports:
-      - "3025:3025"
+      - "3026:3026"
     environment:
       - NODE_ENV=production
-      - PORT=3025
+      - PORT=3026
       - BOOKS_DATA_DIR=/book
       # Optional: set a persistent secret so login sessions survive container restarts
       # - SESSION_SECRET=replace-with-a-long-random-secret

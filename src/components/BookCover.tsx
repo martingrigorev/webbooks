@@ -13,6 +13,7 @@ interface BookCoverProps {
   onCoverClick?: () => void;
   coverAriaLabel?: string;
   overlay?: ReactNode;
+  progressPct?: number;
 }
 
 export function BookCover({
@@ -23,6 +24,7 @@ export function BookCover({
   onCoverClick,
   coverAriaLabel,
   overlay,
+  progressPct = 0,
 }: BookCoverProps) {
   const { enable3DEffects } = useDisplayPrefs();
   const use3D = enable3D ?? enable3DEffects;
@@ -36,10 +38,13 @@ export function BookCover({
   const accent = book.coverAccent || '#1E3A5F';
 
   const depthPx = compact
-    ? 9
+    ? 16
     : book.pageCount
-    ? Math.min(26, Math.max(16, Math.round(14 + book.pageCount / 55)))
-    : 20;
+    ? Math.min(44, Math.max(28, Math.round(26 + book.pageCount / 38)))
+    : 34;
+
+  const pct = Math.max(0, Math.min(100, Math.round(progressPct || 0)));
+  const ribbonLeftPct = Math.min(92, Math.max(8, pct));
 
   const bookVars = {
     '--book-depth': `${depthPx}px`,
@@ -100,7 +105,7 @@ export function BookCover({
   if (!use3D) {
     return (
       <div
-        className={`relative aspect-[2/3] w-full overflow-hidden ${
+        className={`relative aspect-[5/8] w-full overflow-hidden ${
           compact ? 'rounded-md' : 'rounded-lg shadow-xs group-hover:shadow-md transition-all duration-200 group-hover:-translate-y-0.5'
         } border border-[var(--t-border)] bg-[var(--t-surface-alt)] ${className}`}
       >
@@ -123,17 +128,17 @@ export function BookCover({
 
   return (
     <div
-      className={`book-3d-stage ${compact ? 'book-3d-stage--compact px-0.5 pb-1' : 'px-1 pb-2'} ${className}`}
+      className={`book-3d-stage relative ${compact ? 'book-3d-stage--compact px-0.5 pb-1' : 'px-1.5 pb-2.5'} ${className}`}
       style={bookVars}
     >
-      <div className={`book-3d ${compact ? 'book-3d--compact' : ''}`}>
+      <div className={`book-3d relative z-10 ${compact ? 'book-3d--compact' : ''}`}>
         {/* Back Cover + Ambient Book Shadow */}
         <div
           aria-hidden="true"
           className="book-3d-back"
           style={{
             backgroundColor: accent,
-            backgroundImage: 'linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.5))',
+            backgroundImage: 'linear-gradient(180deg, rgba(0,0,0,0.28), rgba(0,0,0,0.56))',
           }}
         />
 
@@ -143,12 +148,20 @@ export function BookCover({
           className="book-3d-spine"
           style={{
             backgroundColor: accent,
-            backgroundImage: 'linear-gradient(90deg, rgba(0,0,0,0.45), rgba(0,0,0,0.18))',
+            backgroundImage:
+              'linear-gradient(90deg, rgba(0,0,0,0.52) 0%, rgba(255,255,255,0.14) 24%, rgba(0,0,0,0.18) 76%, rgba(0,0,0,0.42) 100%)',
           }}
         />
 
-        {/* Right Paper Page Stack */}
-        <div aria-hidden="true" className="book-3d-pages" />
+        {/* Right Paper Page Stack + 3D Reading Bookmark */}
+        <div aria-hidden="true" className="book-3d-pages">
+          {pct > 0 && (
+            <div
+              className={`book-3d-bookmark ${pct >= 100 ? 'book-3d-bookmark--done' : ''}`}
+              style={{ left: `calc(${ribbonLeftPct}% - ${compact ? 1.5 : 2}px)` }}
+            />
+          )}
+        </div>
 
         {/* Front Cover Face */}
         <div className="book-3d-front">
@@ -165,9 +178,18 @@ export function BookCover({
             artwork
           )}
           <div aria-hidden="true" className="book-3d-spine-sheen" />
-          {overlay}
         </div>
       </div>
+
+      {overlay && (
+        <div
+          className={`pointer-events-none absolute z-30 overflow-hidden ${
+            compact ? 'inset-x-0.5 top-0 bottom-1 rounded-md' : 'inset-x-1.5 top-0 bottom-2.5 rounded-lg'
+          }`}
+        >
+          {overlay}
+        </div>
+      )}
     </div>
   );
 }
