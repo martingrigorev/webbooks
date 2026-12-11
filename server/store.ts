@@ -2,14 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import type { LibrarySnapshot } from '../src/types.ts';
 import { ensureAdminBootstrap } from './auth.ts';
+import { resolveBookRootDir } from './paths.ts';
 import { createInitialSnapshot, importDefaultBooksFromTmp } from './seedData.ts';
-
-function resolveBookRootDir(): string {
-  const envDir = process.env.BOOKS_DATA_DIR?.trim();
-  if (envDir) return path.resolve(envDir);
-  if (fs.existsSync('/book')) return '/book';
-  return path.resolve(process.cwd(), 'book');
-}
 
 const BOOK_DIR = resolveBookRootDir();
 const FILES_DIR = path.join(BOOK_DIR, 'files');
@@ -225,6 +219,7 @@ export function deleteUploadedFile(filename: string): void {
 export function listStoredFiles(): string[] {
   ensureDirs();
   return fs.readdirSync(FILES_DIR).filter((entry) => {
+    if (entry.startsWith('.')) return false;
     const fullPath = resolveConfinedFile(entry);
     return Boolean(fullPath && fs.statSync(fullPath).isFile());
   });

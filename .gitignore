@@ -6,5 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
-book/
+book/*
+!book/.gitkeep
+!book/files/
+book/files/*
+!book/files/.gitkeep
 .aistudio/
