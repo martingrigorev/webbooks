@@ -13,7 +13,6 @@ interface BookCoverProps {
   onCoverClick?: () => void;
   coverAriaLabel?: string;
   overlay?: ReactNode;
-  progressPct?: number;
 }
 
 export function BookCover({
@@ -24,7 +23,6 @@ export function BookCover({
   onCoverClick,
   coverAriaLabel,
   overlay,
-  progressPct = 0,
 }: BookCoverProps) {
   const { enable3DEffects } = useDisplayPrefs();
   const use3D = enable3D ?? enable3DEffects;
@@ -42,9 +40,6 @@ export function BookCover({
     : book.pageCount
     ? Math.min(44, Math.max(28, Math.round(26 + book.pageCount / 38)))
     : 34;
-
-  const pct = Math.max(0, Math.min(100, Math.round(progressPct || 0)));
-  const ribbonLeftPct = Math.min(92, Math.max(8, pct));
 
   const bookVars = {
     '--book-depth': `${depthPx}px`,
@@ -153,15 +148,8 @@ export function BookCover({
           }}
         />
 
-        {/* Right Paper Page Stack + 3D Reading Bookmark */}
-        <div aria-hidden="true" className="book-3d-pages">
-          {pct > 0 && (
-            <div
-              className={`book-3d-bookmark ${pct >= 100 ? 'book-3d-bookmark--done' : ''}`}
-              style={{ left: `calc(${ribbonLeftPct}% - ${compact ? 1.5 : 2}px)` }}
-            />
-          )}
-        </div>
+        {/* Right Paper Page Stack */}
+        <div aria-hidden="true" className="book-3d-pages" />
 
         {/* Front Cover Face */}
         <div className="book-3d-front">

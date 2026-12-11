@@ -3,14 +3,19 @@ import fs from 'fs';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import type { LibrarySnapshot, PublicUser, UserAccount } from '../src/types.ts';
-import { resolveBookRootDir } from './paths.ts';
 
 export const SESSION_COOKIE_NAME = 'books_session';
 export const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 export const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30;
 
 function getSessionSecretPath(): string {
-  return path.join(resolveBookRootDir(), '.session_secret');
+  const envDir = process.env.BOOKS_DATA_DIR?.trim();
+  const dir = envDir
+    ? path.resolve(envDir)
+    : fs.existsSync('/book')
+    ? '/book'
+    : path.resolve(process.cwd(), 'book');
+  return path.join(dir, '.session_secret');
 }
 
 let cachedSecret: string | null = null;

@@ -119,8 +119,6 @@ interface PageParagraph {
 interface MeasuredPage {
   showHeader: boolean;
   paragraphs: PageParagraph[];
-  charStart?: number;
-  charEnd?: number;
 }
 
 interface FlipAnimState {
@@ -131,7 +129,6 @@ interface FlipAnimState {
   fromPageIndex: number;
   fromChapterIndex: number;
   fromChapterTitle: string;
-  fromChapterCharTotal?: number;
 }
 
 function measureFittingWords(
@@ -233,20 +230,17 @@ export function WebReader({
     !allow3D && prefs.flipMode === 'flipbook' ? 'slide' : prefs.flipMode;
 
   const totalChapters = Math.max(1, book.chapters.length);
-  const chapterCharLengths = useMemo(
-    () => book.chapters.map((ch) => Math.max(1, (ch.content || '').trim().length)),
-    [book.chapters]
-  );
   const chapterWeights = useMemo(() => {
-    const total = Math.max(1, chapterCharLengths.reduce((sum, len) => sum + len, 0));
+    const lengths = book.chapters.map((ch) => Math.max(1, (ch.content || '').trim().length));
+    const total = Math.max(1, lengths.reduce((sum, len) => sum + len, 0));
     let acc = 0;
-    return chapterCharLengths.map((len) => {
+    return lengths.map((len) => {
       const start = acc / total;
       const fraction = len / total;
       acc += len;
       return { start, end: acc / total, fraction };
     });
-  }, [chapterCharLengths]);
+  }, [book.chapters]);
 
   const initialResume = useMemo(() => {
     const savedCh = Math.min(book.chapters.length - 1, Math.max(0, progress?.currentChapterIndex || 0));
@@ -544,17 +538,9 @@ export function WebReader({
     let currentBlocks: PageParagraph[] = [];
     let showHeader = true;
     let usedHeight = Math.min(headerHeight, Math.floor(contentHeight * 0.45));
-    let chapterCharsProcessed = 0;
-    let pageCharStart = 0;
 
     const pushPage = () => {
-      nextPages.push({
-        showHeader,
-        paragraphs: currentBlocks,
-        charStart: pageCharStart,
-        charEnd: chapterCharsProcessed,
-      });
-      pageCharStart = chapterCharsProcessed;
+      nextPages.push({ showHeader, paragraphs: currentBlocks });
       currentBlocks = [];
       showHeader = false;
       usedHeight = 0;
@@ -579,7 +565,6 @@ export function WebReader({
           }
           scratchP.textContent = remainingWords[0];
           currentBlocks.push({ text: remainingWords[0], continued: isContinuation });
-          chapterCharsProcessed += remainingWords[0].length + 1;
           remainingWords = remainingWords.slice(1);
           pushPage();
           isContinuation = true;
@@ -591,7 +576,6 @@ export function WebReader({
         const chunkHeight = scratchP.offsetHeight;
 
         currentBlocks.push({ text: chunkText, continued: isContinuation });
-        chapterCharsProcessed += chunkText.length + 1;
 
         if (fitCount === remainingWords.length) {
           usedHeight += chunkHeight + prefs.paraSpacing;
@@ -605,12 +589,7 @@ export function WebReader({
     }
 
     if (currentBlocks.length > 0 || nextPages.length === 0) {
-      nextPages.push({
-        showHeader,
-        paragraphs: currentBlocks,
-        charStart: pageCharStart,
-        charEnd: chapterCharsProcessed,
-      });
+      nextPages.push({ showHeader, paragraphs: currentBlocks });
     }
 
     measureEl.innerHTML = '';
@@ -620,15 +599,8 @@ export function WebReader({
       if (pendingChapterFractionRef.current !== null) {
         const frac = Math.max(0, Math.min(1, pendingChapterFractionRef.current));
         pendingChapterFractionRef.current = null;
-        const totalMeasured = Math.max(1, nextPages[nextPages.length - 1]?.charEnd || 1);
-        const targetChar = frac * totalMeasured;
-        let idx = Math.max(0, nextPages.length - 1);
-        for (let p = 0; p < nextPages.length; p += 1) {
-          if ((nextPages[p].charEnd ?? 0) >= targetChar) {
-            idx = p;
-            break;
-          }
-        }
+        const maxIdx = Math.max(0, nextPages.length - 1);
+        const idx = Math.round(frac * maxIdx);
         return isDoubleSpread ? idx - (idx % 2) : idx;
       }
       if (startAtEndOfChapterRef.current) {
@@ -676,102 +648,9 @@ export function WebReader({
   const hasPrev = canCycle;
   const hasNext = canCycle;
 
-  const isPaginatedMode = effectiveFlipMode !== 'scroll' && !isNativePdf;
-
-  const estimatedBookTotalPages = Math.max(
-    1,
-    book.pageCount || Math.round((book.wordCount || 260) / 260) || 1
-  );
-
-  const measuredChapterTotalChars = useMemo(
-    () =>
-      Math.max(
-        1,
-        pages[pages.length - 1]?.charEnd ||
-          chapterCharLengths[chapterIndex] ||
-          (currentChapter?.content || '').length ||
-          1
-      ),
-    [chapterCharLengths, chapterIndex, currentChapter?.content, pages]
-  );
-
-  const getSheetBookPage = useCallback(
-    (
-      chIdx: number,
-      page: MeasuredPage | undefined,
-      pageNum: number,
-      pgTotal: number,
-      chCharTotal?: number
-    ) => {
-      const w = chapterWeights[chIdx] || { start: 0, end: 1, fraction: 1 };
-      const charTotal =
-        chCharTotal ||
-        (chIdx === chapterIndex ? measuredChapterTotalChars : 0) ||
-        chapterCharLengths[chIdx] ||
-        1;
-      let inChStart: number;
-      let inChEnd: number;
-      if (
-        isPaginatedMode &&
-        page &&
-        typeof page.charStart === 'number' &&
-        typeof page.charEnd === 'number' &&
-        charTotal > 0
-      ) {
-        inChStart = page.charStart / charTotal;
-        inChEnd = page.charEnd / charTotal;
-      } else {
-        inChStart = Math.max(0, pageNum - 1) / Math.max(1, pgTotal);
-        inChEnd = Math.min(1, pageNum / Math.max(1, pgTotal));
-      }
-      const bookMidFrac = Math.max(
-        0,
-        Math.min(0.999999, w.start + w.fraction * ((inChStart + inChEnd) / 2))
-      );
-      return Math.max(
-        1,
-        Math.min(estimatedBookTotalPages, Math.floor(bookMidFrac * estimatedBookTotalPages) + 1)
-      );
-    },
-    [
-      chapterCharLengths,
-      chapterIndex,
-      chapterWeights,
-      estimatedBookTotalPages,
-      isPaginatedMode,
-      measuredChapterTotalChars,
-    ]
-  );
-
   const curWeight = chapterWeights[chapterIndex] || { start: 0, end: 1, fraction: 1 };
-  const endMeasuredPage = pages[visiblePageEnd - 1];
   const inChapterFraction =
-    effectiveFlipMode === 'scroll'
-      ? scrollFraction
-      : endMeasuredPage &&
-        typeof endMeasuredPage.charEnd === 'number' &&
-        measuredChapterTotalChars > 0
-      ? endMeasuredPage.charEnd / measuredChapterTotalChars
-      : visiblePageEnd / totalPages;
-
-  const globalLeftPage = getSheetBookPage(
-    chapterIndex,
-    pages[safePageIndex],
-    safePageIndex + 1,
-    totalPages,
-    measuredChapterTotalChars
-  );
-  const hasRightSpreadPage = isPaginatedMode && isDoubleSpread && safePageIndex + 1 < totalPages;
-  const globalRightPage = hasRightSpreadPage
-    ? getSheetBookPage(
-        chapterIndex,
-        pages[safePageIndex + 1],
-        safePageIndex + 2,
-        totalPages,
-        measuredChapterTotalChars
-      )
-    : null;
-
+    effectiveFlipMode === 'scroll' ? scrollFraction : visiblePageEnd / totalPages;
   const overallFraction = isNativePdf
     ? Math.max((progress?.percentage || 10) / 100, 0.1)
     : totalChapters === 1 && totalPages === 1
@@ -782,17 +661,23 @@ export function WebReader({
     ? Math.max(progress?.percentage || 10, 10)
     : Math.min(100, Math.max(1, Math.round(overallFraction * 100)));
 
-  const globalCurrentPage = isPaginatedMode
-    ? globalRightPage ?? globalLeftPage
-    : Math.max(
+  const estimatedBookTotalPages = Math.max(totalPages, book.pageCount || totalPages);
+  const globalCurrentPage = Math.max(
+    1,
+    Math.min(estimatedBookTotalPages, Math.round(overallFraction * estimatedBookTotalPages))
+  );
+
+  const getGlobalPageNumber = useCallback(
+    (chIdx: number, pageNum: number, pgTotal: number) => {
+      const w = chapterWeights[chIdx] || { start: 0, end: 1, fraction: 1 };
+      const frac = Math.max(0, Math.min(1, w.start + w.fraction * (pageNum / Math.max(1, pgTotal))));
+      return Math.max(
         1,
-        Math.min(estimatedBookTotalPages, Math.round(overallFraction * estimatedBookTotalPages))
+        Math.min(estimatedBookTotalPages, Math.round(frac * estimatedBookTotalPages))
       );
-  const footerPageLabel = isPaginatedMode
-    ? globalRightPage !== null && globalRightPage !== globalLeftPage
-      ? `${globalLeftPage}–${globalRightPage}`
-      : `${globalLeftPage}`
-    : `${globalCurrentPage}`;
+    },
+    [chapterWeights, estimatedBookTotalPages]
+  );
 
   useEffect(() => {
     latestProgressRef.current = {
@@ -874,23 +759,13 @@ export function WebReader({
         fromPageIndex: safePageIndex,
         fromChapterIndex: chapterIndex,
         fromChapterTitle: currentChapter?.title || '',
-        fromChapterCharTotal: measuredChapterTotalChars,
       });
       const durationMs = isDoubleSpread ? 420 : 360;
       flipTimerRef.current = window.setTimeout(() => {
         setFlipAnim((cur) => (cur?.id === id ? null : cur));
       }, durationMs);
     },
-    [
-      chapterIndex,
-      currentChapter?.title,
-      effectiveFlipMode,
-      isDoubleSpread,
-      isNativePdf,
-      measuredChapterTotalChars,
-      pages,
-      safePageIndex,
-    ]
+    [chapterIndex, currentChapter?.title, effectiveFlipMode, isDoubleSpread, isNativePdf, pages, safePageIndex]
   );
 
   const goToChapter = useCallback(
@@ -944,15 +819,9 @@ export function WebReader({
           }
           return;
         }
-        const targetChar = inChFrac * measuredChapterTotalChars;
-        let matchedIdx = Math.max(0, totalPages - 1);
-        for (let p = 0; p < pages.length; p += 1) {
-          if ((pages[p].charEnd ?? 0) >= targetChar) {
-            matchedIdx = p;
-            break;
-          }
-        }
-        const aligned = isDoubleSpread ? matchedIdx - (matchedIdx % 2) : matchedIdx;
+        const maxIdx = Math.max(0, totalPages - 1);
+        const rawTarget = Math.round(inChFrac * maxIdx);
+        const aligned = isDoubleSpread ? rawTarget - (rawTarget % 2) : rawTarget;
         setSkipNextAnim(false);
         setTurnDir(aligned >= safePageIndex ? 'next' : 'prev');
         setCurrentPage(aligned);
@@ -969,17 +838,7 @@ export function WebReader({
         void syncProgress(targetChIdx, clampedPct);
       }
     },
-    [
-      chapterIndex,
-      chapterWeights,
-      effectiveFlipMode,
-      isDoubleSpread,
-      measuredChapterTotalChars,
-      pages,
-      safePageIndex,
-      syncProgress,
-      totalPages,
-    ]
+    [chapterIndex, chapterWeights, effectiveFlipMode, isDoubleSpread, safePageIndex, syncProgress, totalPages]
   );
 
   const handleNext = useCallback(
@@ -1429,16 +1288,11 @@ export function WebReader({
     pageNum: number,
     alignNum: 'left' | 'right' | 'center',
     chapterTransitionHint?: string,
-    chapterCtx?: { index: number; title: string; pageTotal: number; charTotal?: number },
-    hidePageNum = false
+    chapterCtx?: { index: number; title: string; pageTotal: number }
   ) => {
     const chIdx = chapterCtx ? chapterCtx.index : chapterIndex;
     const chTitle = chapterCtx ? chapterCtx.title : currentChapter?.title;
     const pgTotal = chapterCtx ? chapterCtx.pageTotal : totalPages;
-    const displayedPageNum =
-      page && !hidePageNum
-        ? getSheetBookPage(chIdx, page, pageNum, pgTotal, chapterCtx?.charTotal)
-        : null;
 
     return (
       <div
@@ -1514,7 +1368,7 @@ export function WebReader({
                 : 'text-center'
             }`}
           >
-            {displayedPageNum !== null ? `${displayedPageNum} / ${estimatedBookTotalPages}` : ''}
+            {page ? `${getGlobalPageNumber(chIdx, pageNum, pgTotal)} / ${estimatedBookTotalPages}` : ''}
           </div>
         )}
       </div>
@@ -2441,7 +2295,6 @@ export function WebReader({
                           index: activeFlip.fromChapterIndex,
                           title: activeFlip.fromChapterTitle,
                           pageTotal: Math.max(1, activeFlip.fromPages.length),
-                          charTotal: activeFlip.fromChapterCharTotal,
                         }
                       : undefined;
 
@@ -2464,68 +2317,6 @@ export function WebReader({
                         ? activeFlip.fromPageIndex + 2
                         : safePageIndex + 2;
                     const rightCtx = activeFlip?.dir === 'prev' ? fromCtx : undefined;
-
-                    const baseLeftBookNum = getSheetBookPage(
-                      leftCtx ? leftCtx.index : chapterIndex,
-                      leftPage,
-                      leftNum,
-                      leftCtx ? leftCtx.pageTotal : totalPages,
-                      leftCtx?.charTotal
-                    );
-                    const baseRightBookNum = rightPage
-                      ? getSheetBookPage(
-                          rightCtx ? rightCtx.index : chapterIndex,
-                          rightPage,
-                          rightNum,
-                          rightCtx ? rightCtx.pageTotal : totalPages,
-                          rightCtx?.charTotal
-                        )
-                      : null;
-                    const hideBaseRightNum =
-                      baseRightBookNum !== null && baseRightBookNum === baseLeftBookNum;
-
-                    const flipPrevLeftBookNum = activeFlip
-                      ? getSheetBookPage(
-                          activeFlip.fromChapterIndex,
-                          activeFlip.fromPages[activeFlip.fromPageIndex],
-                          activeFlip.fromPageIndex + 1,
-                          Math.max(1, activeFlip.fromPages.length),
-                          activeFlip.fromChapterCharTotal
-                        )
-                      : null;
-                    const flipPrevRightBookNum =
-                      activeFlip && activeFlip.fromPages[activeFlip.fromPageIndex + 1]
-                        ? getSheetBookPage(
-                            activeFlip.fromChapterIndex,
-                            activeFlip.fromPages[activeFlip.fromPageIndex + 1],
-                            activeFlip.fromPageIndex + 2,
-                            Math.max(1, activeFlip.fromPages.length),
-                            activeFlip.fromChapterCharTotal
-                          )
-                        : null;
-                    const hideFlipFrontRightNum =
-                      flipPrevRightBookNum !== null &&
-                      flipPrevLeftBookNum !== null &&
-                      flipPrevRightBookNum === flipPrevLeftBookNum;
-
-                    const newLeftBookNum = getSheetBookPage(
-                      chapterIndex,
-                      pages[safePageIndex],
-                      safePageIndex + 1,
-                      totalPages,
-                      measuredChapterTotalChars
-                    );
-                    const newRightBookNum = pages[safePageIndex + 1]
-                      ? getSheetBookPage(
-                          chapterIndex,
-                          pages[safePageIndex + 1],
-                          safePageIndex + 2,
-                          totalPages,
-                          measuredChapterTotalChars
-                        )
-                      : null;
-                    const hideFlipBackRightNum =
-                      newRightBookNum !== null && newRightBookNum === newLeftBookNum;
 
                     return (
                       <>
@@ -2556,14 +2347,7 @@ export function WebReader({
                             aria-hidden="true"
                             className={`pointer-events-none absolute inset-y-0 left-0 w-7 bg-gradient-to-r ${th.spineShadow}`}
                           />
-                          {renderPageContent(
-                            rightPage,
-                            rightNum,
-                            'right',
-                            undefined,
-                            rightCtx,
-                            hideBaseRightNum
-                          )}
+                          {renderPageContent(rightPage, rightNum, 'right', undefined, rightCtx)}
                           {activeFlip?.dir === 'next' && (
                             <div
                               aria-hidden="true"
@@ -2603,8 +2387,7 @@ export function WebReader({
                                     activeFlip.fromPageIndex + 2,
                                     'right',
                                     undefined,
-                                    fromCtx,
-                                    hideFlipFrontRightNum
+                                    fromCtx
                                   )
                                 : renderPageContent(
                                     activeFlip.fromPages[activeFlip.fromPageIndex],
@@ -2643,10 +2426,7 @@ export function WebReader({
                                 : renderPageContent(
                                     pages[safePageIndex + 1],
                                     safePageIndex + 2,
-                                    'right',
-                                    undefined,
-                                    undefined,
-                                    hideFlipBackRightNum
+                                    'right'
                                   )}
                               <div
                                 aria-hidden="true"
@@ -2693,7 +2473,6 @@ export function WebReader({
                           index: activeFlip.fromChapterIndex,
                           title: activeFlip.fromChapterTitle,
                           pageTotal: Math.max(1, activeFlip.fromPages.length),
-                          charTotal: activeFlip.fromChapterCharTotal,
                         }
                       : undefined;
                     const basePage =
@@ -2853,7 +2632,7 @@ export function WebReader({
             {!isNativePdf && (
               <div className="flex items-center gap-3 px-1">
                 <span className="shrink-0">
-                  {footerPageLabel}/{estimatedBookTotalPages}
+                  {globalCurrentPage}/{estimatedBookTotalPages}
                 </span>
                 <input
                   type="range"
@@ -2924,7 +2703,7 @@ export function WebReader({
             <div className="flex items-center gap-2 shrink-0">
               <span>
                 {!isNativePdf
-                  ? `${t.reader.pageOf} ${footerPageLabel}/${estimatedBookTotalPages} · `
+                  ? `${t.reader.pageOf} ${globalCurrentPage}/${estimatedBookTotalPages} · `
                   : ''}
                 {computedPct}%
               </span>

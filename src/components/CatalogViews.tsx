@@ -341,44 +341,26 @@ export function SeriesView({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
-                  {seriesBooks.map((b) => {
-                    const volPct = getBookProgress(progress, b.id, activeProfileId)?.percentage || 0;
-                    return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => onOpenBook(b)}
-                        className="group flex items-center gap-2.5 p-2 rounded-lg border border-[var(--t-border)] hover:border-[var(--t-border-hover)] text-left"
-                      >
-                        <div className="w-10 shrink-0">
-                          <BookCover book={b} compact progressPct={volPct} />
+                  {seriesBooks.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => onOpenBook(b)}
+                      className="group flex items-center gap-2.5 p-2 rounded-lg border border-[var(--t-border)] hover:border-[var(--t-border-hover)] text-left"
+                    >
+                      <div className="w-10 shrink-0">
+                        <BookCover book={b} compact />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono text-[var(--t-text-muted)]">
+                          {t.catalog.volume} {b.seriesIndex || '—'}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1 text-[11px] font-mono text-[var(--t-text-muted)]">
-                            <span>{t.catalog.volume} {b.seriesIndex || '—'}</span>
-                            {volPct > 0 && (
-                              <span className={volPct >= 100 ? 'text-[var(--t-progress-done)] font-medium' : 'text-[var(--t-text)]'}>
-                                {volPct}%
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs font-medium text-[var(--t-text)] truncate">
-                            {b.title}
-                          </div>
-                          {volPct > 0 && (
-                            <div className="mt-1 h-1 w-full rounded-full bg-[var(--t-track)] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  volPct >= 100 ? 'bg-[var(--t-progress-done)]' : 'bg-[var(--t-accent)]'
-                                }`}
-                                style={{ width: `${Math.min(100, volPct)}%` }}
-                              />
-                            </div>
-                          )}
+                        <div className="text-xs font-medium text-[var(--t-text)] truncate">
+                          {b.title}
                         </div>
-                      </button>
-                    );
-                  })}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
             );
