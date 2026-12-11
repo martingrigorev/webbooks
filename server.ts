@@ -4,7 +4,6 @@ import fs from 'fs';
 import http from 'http';
 import JSZip from 'jszip';
 import path from 'path';
-import zlib from 'zlib';
 import type {
   Book,
   Collection,
@@ -36,7 +35,6 @@ import { buildEpubBuffer, parseEpubBuffer } from './server/epubUtils.ts';
 import { cleanMetadataDescription, cleanSingleLineMetadata, decodeEntities } from './server/textUtils.ts';
 import {
   deleteUploadedFile,
-  getConfinedFilePath,
   getSnapshot,
   getStoragePaths,
   initializeStorage,
@@ -167,26 +165,11 @@ function resolveBookCoverBuffer(book: Book): Buffer | undefined {
   return undefined;
 }
 
-function sanitizeBookForList(book: Book, accessibleColIds?: Set<string>): Book {
-  return {
-    ...book,
-    collectionIds: accessibleColIds
-      ? book.collectionIds.filter((cid) => accessibleColIds.has(cid))
-      : book.collectionIds,
-    chapters: book.chapters.map((ch) => ({
-      id: ch.id,
-      title: ch.title,
-      content: '',
-    })),
-    chaptersLoaded: false,
-  };
-}
-
 function sanitizePublicSnapshot(authUser?: UserAccount) {
   const snapshot = getSnapshot();
   if (!authUser) {
     return {
-      books: snapshot.books.map((b) => sanitizeBookForList(b)),
+      books: snapshot.books,
       profiles: snapshot.profiles.map((p) => ({
         id: p.id,
         name: p.name,
@@ -209,7 +192,10 @@ function sanitizePublicSnapshot(authUser?: UserAccount) {
 
   const accessibleBooks = snapshot.books
     .filter((b) => canUserAccessBook(authUser, b, snapshot))
-    .map((b) => sanitizeBookForList(b, accessibleColIds));
+    .map((b) => ({
+      ...b,
+      collectionIds: b.collectionIds.filter((cid) => accessibleColIds.has(cid)),
+    }));
   const accessibleBookIds = new Set(accessibleBooks.map((b) => b.id));
 
   const accessibleProfiles = snapshot.profiles
@@ -244,36 +230,6 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '50mb' }));
-
-  // Lightweight gzip compression for JSON API payloads (Z_BEST_SPEED minimizes CPU on weak hardware)
-  app.use((req, res, next) => {
-    const acceptEncoding = String(req.headers['accept-encoding'] || '');
-    if (req.method === 'HEAD' || !/\bgzip\b/i.test(acceptEncoding)) {
-      next();
-      return;
-    }
-    const origJson = res.json.bind(res);
-    res.json = ((body: unknown) => {
-      const jsonStr = JSON.stringify(body);
-      if (jsonStr.length < 1024 || res.headersSent) {
-        return origJson(body);
-      }
-      const buf = Buffer.from(jsonStr, 'utf-8');
-      zlib.gzip(buf, { level: zlib.constants.Z_BEST_SPEED }, (err, compressed) => {
-        if (err || res.headersSent) {
-          origJson(body);
-          return;
-        }
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Vary', 'Accept-Encoding');
-        res.removeHeader('Content-Length');
-        res.send(compressed);
-      });
-      return res;
-    }) as express.Response['json'];
-    next();
-  });
 
   const requireAuth = requireAuthMiddleware(getSnapshot);
 
@@ -589,32 +545,6 @@ async function startServer() {
     res.json(sanitizePublicSnapshot(authUser));
   });
 
-  app.get('/api/books/:id', requireAuth, (req, res) => {
-    const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
-    const snapshot = getSnapshot();
-    const book = snapshot.books.find((b) => b.id === req.params.id);
-    if (!book) {
-      res.status(404).json({ error: 'Book not found' });
-      return;
-    }
-    if (!canUserAccessBook(authUser, book, snapshot)) {
-      res.status(403).json({ error: 'Access denied' });
-      return;
-    }
-    const accessibleColIds = new Set(
-      snapshot.collections
-        .filter((c) => canUserAccessCollection(authUser, c, snapshot))
-        .map((c) => c.id)
-    );
-    res.json({
-      book: {
-        ...book,
-        collectionIds: book.collectionIds.filter((cid) => accessibleColIds.has(cid)),
-        chaptersLoaded: true,
-      },
-    });
-  });
-
   app.get('/api/files/:filename', requireAuth, (req, res) => {
     const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
     const safeName = path.basename(req.params.filename);
@@ -634,22 +564,11 @@ async function startServer() {
       }
     }
 
-    const filePath = getConfinedFilePath(safeName);
-    if (!filePath) {
+    const buffer = readUploadedFile(safeName);
+    if (!buffer) {
       res.status(404).json({ error: 'File not found' });
       return;
     }
-    const stat = fs.statSync(filePath);
-    const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
-    const lastModified = stat.mtime.toUTCString();
-    res.setHeader('ETag', etag);
-    res.setHeader('Last-Modified', lastModified);
-    res.setHeader('Cache-Control', 'private, max-age=604800');
-    if (req.headers['if-none-match'] === etag) {
-      res.status(304).end();
-      return;
-    }
-
     const ext = path.extname(safeName).toLowerCase();
     const mimeMap: Record<string, string> = {
       '.jpg': 'image/jpeg',
@@ -667,11 +586,8 @@ async function startServer() {
       '.pdf': 'application/pdf',
     };
     res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
-    res.sendFile(filePath, {
-      cacheControl: false,
-      etag: false,
-      lastModified: false,
-    });
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.send(buffer);
   });
 
   // Upload EPUB, FB2, MOBI, or PDF
@@ -929,21 +845,10 @@ async function startServer() {
 
     let nextCoverUrl = body.coverUrl !== undefined ? body.coverUrl : existing.coverUrl;
     if (body.coverBase64) {
-      const parsedImg = parseCollectionCoverImage(body.coverBase64);
-      if (parsedImg) {
-        const coverFilename = saveUploadedFile(
-          `${existing.id}-cover-${Date.now()}.${parsedImg.ext}`,
-          parsedImg.buffer
-        );
-        nextCoverUrl = `/api/files/${coverFilename}`;
-      } else {
-        const cleanBase64 = body.coverBase64.includes(',')
-          ? body.coverBase64.split(',')[1]
-          : body.coverBase64;
-        const coverBuf = Buffer.from(cleanBase64, 'base64');
-        const coverFilename = saveUploadedFile(`${existing.id}-cover-${Date.now()}.jpg`, coverBuf);
-        nextCoverUrl = `/api/files/${coverFilename}`;
-      }
+      const cleanBase64 = body.coverBase64.includes(',') ? body.coverBase64.split(',')[1] : body.coverBase64;
+      const coverBuf = Buffer.from(cleanBase64, 'base64');
+      const coverFilename = saveUploadedFile(`${existing.id}-cover-${Date.now()}.jpg`, coverBuf);
+      nextCoverUrl = `/api/files/${coverFilename}`;
     }
 
     const updated: Book = {
@@ -971,11 +876,8 @@ async function startServer() {
     };
 
     snapshot.books[index] = updated;
-    if (existing.coverUrl !== nextCoverUrl && existing.coverUrl?.startsWith('/api/files/')) {
-      deleteFileIfUnused(snapshot, existing.coverUrl.replace('/api/files/', ''));
-    }
     saveSnapshot(snapshot);
-    res.json({ book: { ...updated, chaptersLoaded: true } });
+    res.json({ book: updated });
   });
 
   app.delete('/api/books/:id', requireAuth, (req, res) => {
@@ -1025,7 +927,7 @@ async function startServer() {
     res.json({ deleted: true });
   });
 
-  // Inline PDF viewer stream (Range-capable streaming + ETag caching)
+  // Inline PDF viewer stream
   app.get('/api/books/:id/pdf', requireAuth, (req, res) => {
     const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
     const snapshot = getSnapshot();
@@ -1039,27 +941,14 @@ async function startServer() {
       return;
     }
     const binaryId = book.binaryBookId || book.id;
-    const pdfPath = getConfinedFilePath(`${binaryId}.pdf`);
-    if (!pdfPath) {
+    const pdfBuf = readUploadedFile(`${binaryId}.pdf`);
+    if (!pdfBuf) {
       res.status(404).json({ error: 'PDF binary not uploaded' });
-      return;
-    }
-    const stat = fs.statSync(pdfPath);
-    const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
-    res.setHeader('ETag', etag);
-    res.setHeader('Last-Modified', stat.mtime.toUTCString());
-    res.setHeader('Cache-Control', 'private, max-age=604800');
-    if (req.headers['if-none-match'] === etag) {
-      res.status(304).end();
       return;
     }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
-    res.sendFile(pdfPath, {
-      cacheControl: false,
-      etag: false,
-      lastModified: false,
-    });
+    res.send(pdfBuf);
   });
 
   // Download book (persists metadata in EPUB or serves native FB2/MOBI/PDF)
@@ -1612,7 +1501,6 @@ async function startServer() {
     const parsedUrl = url ? isSafePublicCoverUrl(url) : null;
 
     let buf: Buffer | null = null;
-    let ext = 'jpg';
     if (parsedUrl) {
       try {
         const resp = await fetch(parsedUrl.toString(), {
@@ -1624,15 +1512,12 @@ async function startServer() {
           redirect: 'follow',
           signal: AbortSignal.timeout(9000),
         });
-        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-        if (resp.ok && contentType.startsWith('image/')) {
+        const contentType = resp.headers.get('content-type') || '';
+        if (resp.ok && contentType.toLowerCase().startsWith('image/')) {
           const arrBuf = await resp.arrayBuffer();
           const candidate = Buffer.from(arrBuf);
           if (candidate.length > 250 && candidate.length <= 10 * 1024 * 1024) {
             buf = candidate;
-            if (contentType.includes('webp')) ext = 'webp';
-            else if (contentType.includes('png')) ext = 'png';
-            else if (contentType.includes('gif')) ext = 'gif';
           }
         }
       } catch {
@@ -1644,7 +1529,6 @@ async function startServer() {
       const parsedFallback = parseCollectionCoverImage(fallbackBase64);
       if (parsedFallback) {
         buf = parsedFallback.buffer;
-        ext = parsedFallback.ext;
       }
     }
 
@@ -1653,15 +1537,11 @@ async function startServer() {
       return;
     }
 
-    const prevCoverUrl = snapshot.books[index].coverUrl;
-    const saved = saveUploadedFile(`${snapshot.books[index].id}-cover-${Date.now()}.${ext}`, buf);
+    const saved = saveUploadedFile(`${snapshot.books[index].id}-cover-${Date.now()}.jpg`, buf);
     snapshot.books[index].coverUrl = `/api/files/${saved}`;
     snapshot.books[index].updatedAt = new Date().toISOString();
-    if (prevCoverUrl && prevCoverUrl !== snapshot.books[index].coverUrl && prevCoverUrl.startsWith('/api/files/')) {
-      deleteFileIfUnused(snapshot, prevCoverUrl.replace('/api/files/', ''));
-    }
     saveSnapshot(snapshot);
-    res.json({ book: { ...snapshot.books[index], chaptersLoaded: true } });
+    res.json({ book: snapshot.books[index] });
   });
 
   // =========================================================================
@@ -2469,70 +2349,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    const distAssetsDir = path.join(distDir, 'assets');
-
-    // Gzip static text/JS/CSS/SVG assets on the fly with minimal CPU (Z_BEST_SPEED)
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api/')) {
-        next();
-        return;
-      }
-      const acceptEncoding = String(req.headers['accept-encoding'] || '');
-      if (!/\bgzip\b/i.test(acceptEncoding)) {
-        next();
-        return;
-      }
-      const rel = req.path === '/' ? 'index.html' : req.path.replace(/^\/+/, '');
-      const targetPath = path.resolve(distDir, rel);
-      if (!targetPath.startsWith(distDir + path.sep)) {
-        next();
-        return;
-      }
-      const ext = path.extname(targetPath).toLowerCase();
-      const compressibleMime: Record<string, string> = {
-        '.js': 'application/javascript; charset=utf-8',
-        '.mjs': 'application/javascript; charset=utf-8',
-        '.css': 'text/css; charset=utf-8',
-        '.html': 'text/html; charset=utf-8',
-        '.svg': 'image/svg+xml',
-        '.json': 'application/json; charset=utf-8',
-      };
-      const mimeType = compressibleMime[ext];
-      if (!mimeType || !fs.existsSync(targetPath)) {
-        next();
-        return;
-      }
-      try {
-        const stat = fs.statSync(targetPath);
-        if (!stat.isFile() || stat.size < 1024) {
-          next();
-          return;
-        }
-        const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
-        const isImmutableAsset = targetPath.startsWith(distAssetsDir + path.sep);
-        res.setHeader(
-          'Cache-Control',
-          isImmutableAsset ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'
-        );
-        res.setHeader('ETag', etag);
-        res.setHeader('Vary', 'Accept-Encoding');
-        if (req.headers['if-none-match'] === etag) {
-          res.status(304).end();
-          return;
-        }
-        res.setHeader('Content-Type', mimeType);
-        res.setHeader('Content-Encoding', 'gzip');
-        fs.createReadStream(targetPath)
-          .pipe(zlib.createGzip({ level: zlib.constants.Z_BEST_SPEED }))
-          .pipe(res);
-      } catch {
-        next();
-      }
-    });
-
-    app.use('/assets', express.static(distAssetsDir, { maxAge: '365d', immutable: true }));
-    app.use(express.static(distDir, { maxAge: '7d', etag: true }));
-    app.use('/src/assets', express.static(path.resolve(process.cwd(), 'src/assets'), { maxAge: '7d' }));
+    app.use(express.static(distDir));
+    app.use('/src/assets', express.static(path.resolve(process.cwd(), 'src/assets')));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

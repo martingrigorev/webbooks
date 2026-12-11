@@ -146,7 +146,7 @@ export function saveSnapshot(snapshot: LibrarySnapshot): void {
   ensureDirs();
   cachedSnapshot = snapshot;
   const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(snapshot), 'utf-8');
+  fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), 'utf-8');
   fs.renameSync(tmpPath, DB_PATH);
 }
 
@@ -201,16 +201,6 @@ export function saveUploadedFile(filename: string, buffer: Buffer): string {
   }
   fs.writeFileSync(fullPath, buffer);
   return safeName;
-}
-
-export function getConfinedFilePath(filename: string): string | null {
-  const fullPath = resolveConfinedFile(filename);
-  if (!fullPath || !fs.existsSync(fullPath)) return null;
-  try {
-    return fs.statSync(fullPath).isFile() ? fullPath : null;
-  } catch {
-    return null;
-  }
 }
 
 export function readUploadedFile(filename: string): Buffer | null {

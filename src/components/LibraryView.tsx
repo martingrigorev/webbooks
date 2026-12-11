@@ -1,5 +1,5 @@
 import { BookOpen, Info, LayoutGrid, List, SlidersHorizontal, Upload } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
 import type { Book, BookFormat, GridPrefs, ReadingProgress, ReadingStatus } from '../types.ts';
@@ -29,9 +29,6 @@ interface LibraryViewProps {
 
 type SortKey = 'title' | 'author' | 'recent' | 'progress';
 
-const INITIAL_BATCH_SIZE = 36;
-const BATCH_STEP = 36;
-
 export function LibraryView({
   books,
   progress,
@@ -57,8 +54,6 @@ export function LibraryView({
   const [sortBy, setSortBy] = useState<SortKey>('recent');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [isDragging, setIsDragging] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE);
-  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   const isCompactDesktop =
     effectiveGridPrefs.desktopCols !== 'default' && effectiveGridPrefs.desktopCols >= 7;
@@ -125,32 +120,6 @@ export function LibraryView({
         return b.addedAt.localeCompare(a.addedAt);
       });
   }, [books, progress, activeProfileId, searchQuery, formatFilter, effectiveStatus, sortBy]);
-
-  useEffect(() => {
-    setVisibleCount(INITIAL_BATCH_SIZE);
-  }, [searchQuery, formatFilter, effectiveStatus, sortBy, onlyReading]);
-
-  const visibleBooks = useMemo(
-    () => filteredBooks.slice(0, visibleCount),
-    [filteredBooks, visibleCount]
-  );
-  const hasMoreBooks = visibleCount < filteredBooks.length;
-
-  useEffect(() => {
-    if (!hasMoreBooks) return;
-    const node = loadMoreRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleCount((prev) => Math.min(filteredBooks.length, prev + BATCH_STEP));
-        }
-      },
-      { rootMargin: '420px 0px' }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [hasMoreBooks, filteredBooks.length]);
 
   return (
     <div
@@ -419,11 +388,11 @@ export function LibraryView({
           </div>
         ) : viewMode === 'grid' ? (
           <div className={effectiveGridClasses}>
-            {visibleBooks.map((book) => {
+            {filteredBooks.map((book) => {
               const prog = getBookProgress(progress, book.id, activeProfileId);
               const pct = prog?.percentage || 0;
               return (
-                <article key={book.id} className="book-card-perf group flex flex-col">
+                <article key={book.id} className="group flex flex-col">
                   <BookCover
                     book={book}
                     progressPct={pct}
@@ -534,7 +503,7 @@ export function LibraryView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--t-border-subtle)] text-sm">
-                {visibleBooks.map((book) => {
+                {filteredBooks.map((book) => {
                   const prog = getBookProgress(progress, book.id, activeProfileId);
                   const pct = prog?.percentage || 0;
                   return (
@@ -610,20 +579,6 @@ export function LibraryView({
                 })}
               </tbody>
             </table>
-          </div>
-        )}
-
-        {hasMoreBooks && (
-          <div ref={loadMoreRef} className="flex justify-center pt-2 pb-4">
-            <button
-              type="button"
-              onClick={() =>
-                setVisibleCount((prev) => Math.min(filteredBooks.length, prev + BATCH_STEP))
-              }
-              className="px-4 py-2 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] hover:bg-[var(--t-hover)] text-xs font-medium text-[var(--t-text-secondary)] transition-colors"
-            >
-              {t.library.loadMore} ({filteredBooks.length - visibleCount})
-            </button>
           </div>
         )}
       </section>

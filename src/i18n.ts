@@ -86,7 +86,6 @@ export const translations = {
       pages: 'pages',
       read: 'Read',
       details: 'Details',
-      loadMore: 'Load more',
     },
     bookModal: {
       overview: 'Overview',
@@ -388,7 +387,6 @@ export const translations = {
       pages: 'págs.',
       read: 'Leer',
       details: 'Detalles',
-      loadMore: 'Cargar más',
     },
     bookModal: {
       overview: 'Resumen',
@@ -690,7 +688,6 @@ export const translations = {
       pages: 'стр.',
       read: 'Читать',
       details: 'Детали',
-      loadMore: 'Показать ещё',
     },
     bookModal: {
       overview: 'Обзор',
