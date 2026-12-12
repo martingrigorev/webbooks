@@ -286,7 +286,7 @@ html.midnight {
 .book-3d {
   position: relative;
   width: 100%;
-  aspect-ratio: 5 / 8;
+  aspect-ratio: 2 / 3;
   transform-style: preserve-3d;
   transform: rotateY(-21deg) rotateX(1.8deg);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);

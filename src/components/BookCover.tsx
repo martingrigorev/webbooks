@@ -51,17 +51,17 @@ export function BookCover({
   } as CSSProperties;
 
   const artwork = showImage ? (
-    <div className="relative h-full w-full bg-[var(--t-surface-alt)] flex items-center justify-center overflow-hidden">
+    <div className="relative h-full w-full overflow-hidden">
       <ProtectedImage
         src={book.coverUrl}
         alt={`${book.title} by ${book.author}`}
         width={compact ? 160 : 300}
-        height={compact ? 256 : 480}
+        height={compact ? 240 : 450}
         referrerPolicy="no-referrer"
         loading="lazy"
         fetchPriority={compact ? 'low' : 'auto'}
         onFinalError={() => setImgFailed(true)}
-        className="h-full w-full object-contain"
+        className="block h-full w-full object-cover"
       />
     </div>
   ) : (
@@ -108,7 +108,7 @@ export function BookCover({
   if (!use3D) {
     return (
       <div
-        className={`relative aspect-[5/8] w-full overflow-hidden ${
+        className={`relative aspect-[2/3] w-full overflow-hidden ${
           compact ? 'rounded-md' : 'rounded-lg shadow-xs group-hover:shadow-md transition-all duration-200 group-hover:-translate-y-0.5'
         } border border-[var(--t-border)] bg-[var(--t-surface-alt)] ${className}`}
       >
