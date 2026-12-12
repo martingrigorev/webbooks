@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import JSZip from 'jszip';
 import path from 'path';
+import zlib from 'zlib';
 import type {
   Book,
   Collection,
@@ -35,6 +36,7 @@ import { buildEpubBuffer, parseEpubBuffer } from './server/epubUtils.ts';
 import { cleanMetadataDescription, cleanSingleLineMetadata, decodeEntities } from './server/textUtils.ts';
 import {
   deleteUploadedFile,
+  getConfinedFilePath,
   getSnapshot,
   getStoragePaths,
   initializeStorage,
@@ -165,11 +167,22 @@ function resolveBookCoverBuffer(book: Book): Buffer | undefined {
   return undefined;
 }
 
+function stripBookChapters(book: Book): Book {
+  return {
+    ...book,
+    chapters: (book.chapters || []).map((ch) => ({
+      id: ch.id,
+      title: ch.title,
+      content: '',
+    })),
+  };
+}
+
 function sanitizePublicSnapshot(authUser?: UserAccount) {
   const snapshot = getSnapshot();
   if (!authUser) {
     return {
-      books: snapshot.books,
+      books: snapshot.books.map(stripBookChapters),
       profiles: snapshot.profiles.map((p) => ({
         id: p.id,
         name: p.name,
@@ -192,10 +205,12 @@ function sanitizePublicSnapshot(authUser?: UserAccount) {
 
   const accessibleBooks = snapshot.books
     .filter((b) => canUserAccessBook(authUser, b, snapshot))
-    .map((b) => ({
-      ...b,
-      collectionIds: b.collectionIds.filter((cid) => accessibleColIds.has(cid)),
-    }));
+    .map((b) =>
+      stripBookChapters({
+        ...b,
+        collectionIds: b.collectionIds.filter((cid) => accessibleColIds.has(cid)),
+      })
+    );
   const accessibleBookIds = new Set(accessibleBooks.map((b) => b.id));
 
   const accessibleProfiles = snapshot.profiles
@@ -234,6 +249,40 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '50mb' }));
+
+  // Lightweight async gzip compression for JSON API responses over slow connections
+  app.use('/api', (req, res, next) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(acceptEncoding)) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent) return origJson(body);
+      try {
+        const jsonStr = JSON.stringify(body);
+        if (!jsonStr || jsonStr.length < 1024) {
+          return origJson(body);
+        }
+        zlib.gzip(Buffer.from(jsonStr, 'utf-8'), { level: 6 }, (err, compressed) => {
+          if (err || res.headersSent) {
+            if (!res.headersSent) origJson(body);
+            return;
+          }
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Content-Length', String(compressed.length));
+          res.send(compressed);
+        });
+        return res;
+      } catch {
+        return origJson(body);
+      }
+    }) as typeof res.json;
+    next();
+  });
 
   const requireAuth = requireAuthMiddleware(getSnapshot);
 
@@ -549,6 +598,21 @@ async function startServer() {
     res.json(sanitizePublicSnapshot(authUser));
   });
 
+  app.get('/api/books/:id/chapters', requireAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
+    const snapshot = getSnapshot();
+    const book = snapshot.books.find((b) => b.id === req.params.id);
+    if (!book) {
+      res.status(404).json({ error: 'Book not found' });
+      return;
+    }
+    if (!canUserAccessBook(authUser, book, snapshot)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+    res.json({ bookId: book.id, chapters: book.chapters || [] });
+  });
+
   app.get('/api/files/:filename', requireAuth, (req, res) => {
     const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
     const safeName = path.basename(req.params.filename);
@@ -568,8 +632,8 @@ async function startServer() {
       }
     }
 
-    const buffer = readUploadedFile(safeName);
-    if (!buffer) {
+    const filePath = getConfinedFilePath(safeName);
+    if (!filePath) {
       res.status(404).json({ error: 'File not found' });
       return;
     }
@@ -589,9 +653,14 @@ async function startServer() {
       '.mobi': 'application/x-mobipocket-ebook',
       '.pdf': 'application/pdf',
     };
+    const isMediaAsset = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.ttf', '.otf', '.woff', '.woff2'].includes(ext);
     res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'private, max-age=86400');
-    res.send(buffer);
+    res.setHeader('Cache-Control', isMediaAsset ? 'private, max-age=604800' : 'private, max-age=86400');
+    res.sendFile(filePath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'File not found' });
+      }
+    });
   });
 
   // Upload EPUB, FB2, MOBI, or PDF
@@ -931,7 +1000,7 @@ async function startServer() {
     res.json({ deleted: true });
   });
 
-  // Inline PDF viewer stream
+  // Inline PDF viewer stream (supports Range requests & ETag)
   app.get('/api/books/:id/pdf', requireAuth, (req, res) => {
     const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
     const snapshot = getSnapshot();
@@ -945,14 +1014,19 @@ async function startServer() {
       return;
     }
     const binaryId = book.binaryBookId || book.id;
-    const pdfBuf = readUploadedFile(`${binaryId}.pdf`);
-    if (!pdfBuf) {
+    const pdfPath = getConfinedFilePath(`${binaryId}.pdf`);
+    if (!pdfPath) {
       res.status(404).json({ error: 'PDF binary not uploaded' });
       return;
     }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
-    res.send(pdfBuf);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.sendFile(pdfPath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'PDF binary not uploaded' });
+      }
+    });
   });
 
   // Download book (persists metadata in EPUB or serves native FB2/MOBI/PDF)

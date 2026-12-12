@@ -55,6 +55,11 @@ export function LibraryView({
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [isDragging, setIsDragging] = useState(false);
 
+  const INITIAL_BATCH = 36;
+  const BATCH_STEP = 36;
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_BATCH);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+
   const isCompactDesktop =
     effectiveGridPrefs.desktopCols !== 'default' && effectiveGridPrefs.desktopCols >= 7;
   const isCompactMobile = effectiveGridPrefs.mobileCols === 3;
@@ -120,6 +125,31 @@ export function LibraryView({
         return b.addedAt.localeCompare(a.addedAt);
       });
   }, [books, progress, activeProfileId, searchQuery, formatFilter, effectiveStatus, sortBy]);
+
+  useEffect(() => {
+    setVisibleLimit(INITIAL_BATCH);
+  }, [searchQuery, formatFilter, effectiveStatus, sortBy, viewMode, filterBanner?.label]);
+
+  const visibleBooks = useMemo(
+    () => filteredBooks.slice(0, visibleLimit),
+    [filteredBooks, visibleLimit]
+  );
+  const hasMoreBooks = visibleBooks.length < filteredBooks.length;
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasMoreBooks || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((prev) => Math.min(filteredBooks.length, prev + BATCH_STEP));
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMoreBooks, filteredBooks.length]);
 
   return (
     <div
@@ -388,11 +418,11 @@ export function LibraryView({
           </div>
         ) : viewMode === 'grid' ? (
           <div className={effectiveGridClasses}>
-            {filteredBooks.map((book) => {
+            {visibleBooks.map((book) => {
               const prog = getBookProgress(progress, book.id, activeProfileId);
               const pct = prog?.percentage || 0;
               return (
-                <article key={book.id} className="group flex flex-col">
+                <article key={book.id} className="book-card-perf group flex flex-col">
                   <BookCover
                     book={book}
                     progressPct={pct}
@@ -503,7 +533,7 @@ export function LibraryView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--t-border-subtle)] text-sm">
-                {filteredBooks.map((book) => {
+                {visibleBooks.map((book) => {
                   const prog = getBookProgress(progress, book.id, activeProfileId);
                   const pct = prog?.percentage || 0;
                   return (
@@ -579,6 +609,20 @@ export function LibraryView({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {hasMoreBooks && (
+          <div ref={loadMoreRef} className="flex justify-center pt-2 pb-4">
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleLimit((prev) => Math.min(filteredBooks.length, prev + BATCH_STEP))
+              }
+              className="h-9 px-5 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] hover:bg-[var(--t-hover)] text-xs font-medium text-[var(--t-text-secondary)] transition-colors"
+            >
+              {t.library.loadMore} ({visibleBooks.length} / {filteredBooks.length})
+            </button>
           </div>
         )}
       </section>

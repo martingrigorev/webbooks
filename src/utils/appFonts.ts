@@ -80,6 +80,15 @@ export const APP_UI_FONTS: AppUiFont[] = [
   },
 ];
 
+export const APP_UI_FONT_SIZES = [13, 14, 15, 16, 17, 18, 20] as const;
+export const DEFAULT_APP_FONT_SIZE = 16;
+
+export function normalizeAppUiFontSize(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 12 || num > 22) return DEFAULT_APP_FONT_SIZE;
+  return Math.round(num);
+}
+
 export function getAppUiFont(id: string | null | undefined): AppUiFont {
   return APP_UI_FONTS.find((f) => f.id === id) || APP_UI_FONTS[0];
 }

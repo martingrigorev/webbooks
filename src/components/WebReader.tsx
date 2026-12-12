@@ -423,7 +423,7 @@ export function WebReader({
 
   const contentWidth = Math.max(120, sheetWidth - effectiveMarginX * 2);
   const sheetHeight = Math.max(240, stageSize.height - outerPadY * 2);
-  const pageFooterHeight = isMobileViewport ? 18 : 30;
+  const pageFooterHeight = isMobileViewport ? 22 : 30;
   const contentHeight = Math.max(160, sheetHeight - effectiveMarginY * 2 - pageFooterHeight);
 
   useEffect(() => {
@@ -1610,7 +1610,7 @@ export function WebReader({
           paddingRight: `${effectiveMarginX}px`,
           paddingTop: `${effectiveMarginY}px`,
           paddingBottom: isMobileViewport
-            ? '8px'
+            ? '6px'
             : `${Math.max(10, Math.floor(effectiveMarginY * 0.6))}px`,
         }}
       >
@@ -1666,19 +1666,17 @@ export function WebReader({
           )}
         </div>
 
-        {!isMobileViewport && (
-          <div
-            className={`pt-2 text-[11px] font-mono tabular-nums ${th.muted} ${
-              alignNum === 'left'
-                ? 'text-left'
-                : alignNum === 'right'
-                ? 'text-right'
-                : 'text-center'
-            }`}
-          >
-            {displayedPageLabel !== null ? `${displayedPageLabel} / ${estimatedBookTotalPages}` : ''}
-          </div>
-        )}
+        <div
+          className={`pt-1 sm:pt-2 text-[11px] font-mono tabular-nums ${th.muted} ${
+            alignNum === 'left'
+              ? 'text-left'
+              : alignNum === 'right'
+              ? 'text-right'
+              : 'text-center'
+          }`}
+        >
+          {displayedPageLabel !== null ? `${displayedPageLabel} / ${estimatedBookTotalPages}` : ''}
+        </div>
       </div>
     );
   };
@@ -2463,6 +2461,7 @@ export function WebReader({
                             index: activeFlip.fromChapterIndex,
                             title: activeFlip.fromChapterTitle,
                             pageTotal: Math.max(1, activeFlip.fromPages.length),
+                            charTotal: activeFlip.fromChapterCharTotal,
                           }
                         : undefined;
                       const basePage =

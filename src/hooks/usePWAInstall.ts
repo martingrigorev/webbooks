@@ -6,7 +6,20 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
-const DISMISS_KEY = 'books_pwa_install_dismissed';
+const DISMISS_KEY_PREFIX = 'books_pwa_shortcut_prompt_v2';
+
+function getDismissKey(userId?: string): string {
+  return userId ? `${DISMISS_KEY_PREFIX}:${userId}` : DISMISS_KEY_PREFIX;
+}
+
+function readDismissed(userId?: string): boolean {
+  if (!userId) return true;
+  try {
+    return localStorage.getItem(getDismissKey(userId)) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function checkIsStandalone(): boolean {
   if (typeof window === 'undefined') return false;
@@ -32,20 +45,19 @@ function checkIsMobileViewport(): boolean {
   return window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches;
 }
 
-export function usePWAInstall() {
+export function usePWAInstall(userId?: string) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState<boolean>(() => checkIsStandalone());
   const [isMobile, setIsMobile] = useState<boolean>(() => checkIsMobileViewport());
-  const [isDismissed, setIsDismissed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(DISMISS_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [isDismissed, setIsDismissed] = useState<boolean>(() => readDismissed(userId));
   const [showGuide, setShowGuide] = useState(false);
 
   const isIOS = checkIsIOS();
+
+  useEffect(() => {
+    setIsDismissed(readDismissed(userId));
+    setShowGuide(false);
+  }, [userId]);
 
   useEffect(() => {
     const updateStatus = () => {
@@ -62,6 +74,13 @@ export function usePWAInstall() {
       setIsInstalled(true);
       setDeferredPrompt(null);
       setShowGuide(false);
+      if (userId) {
+        try {
+          localStorage.setItem(getDismissKey(userId), 'true');
+        } catch {
+          // ignore
+        }
+      }
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
@@ -77,17 +96,17 @@ export function usePWAInstall() {
       window.removeEventListener('resize', updateStatus);
       mq.removeEventListener?.('change', updateStatus);
     };
-  }, []);
+  }, [userId]);
 
   const dismissPrompt = useCallback(() => {
     setIsDismissed(true);
     setShowGuide(false);
     try {
-      localStorage.setItem(DISMISS_KEY, 'true');
+      localStorage.setItem(getDismissKey(userId), 'true');
     } catch {
       // ignore
     }
-  }, []);
+  }, [userId]);
 
   const triggerInstall = useCallback(async () => {
     if (deferredPrompt) {
@@ -112,7 +131,7 @@ export function usePWAInstall() {
     isInstalled,
     isDismissed,
     hasNativePrompt: Boolean(deferredPrompt),
-    showFirstLaunchPrompt: isMobile && !isInstalled && !isDismissed,
+    showFirstLaunchPrompt: Boolean(userId) && !isInstalled && !isDismissed,
     showGuide,
     setShowGuide,
     triggerInstall,

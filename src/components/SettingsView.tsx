@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   FileArchive,
+  Monitor,
   PlusSquare,
   RotateCcw,
   Share,
@@ -24,7 +25,7 @@ import type {
   Profile,
   ReadingProgress,
 } from '../types.ts';
-import { APP_UI_FONTS } from '../utils/appFonts.ts';
+import { APP_UI_FONTS, APP_UI_FONT_SIZES, DEFAULT_APP_FONT_SIZE } from '../utils/appFonts.ts';
 import { formatBytes, formatDuration } from '../utils/format.ts';
 import { LanguageDropdown } from './LanguageDropdown.tsx';
 
@@ -38,6 +39,8 @@ interface SettingsViewProps {
   onSetLang: (lang: LanguageCode) => void;
   appFontId: string;
   onSetAppFont: (fontId: string) => void;
+  appFontSize: number;
+  onSetAppFontSize: (size: number) => void;
   enable3DEffects: boolean;
   onSetEnable3DEffects: (enabled: boolean) => void;
   gridPrefs: GridPrefs;
@@ -75,6 +78,8 @@ export function SettingsView({
   onSetLang,
   appFontId,
   onSetAppFont,
+  appFontSize,
+  onSetAppFontSize,
   enable3DEffects,
   onSetEnable3DEffects,
   gridPrefs,
@@ -452,27 +457,58 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="space-y-2">
-            <div className={`text-xs font-medium ${subTitleText}`}>
-              {t.settings.appFontLabel}
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className={`text-xs font-medium ${subTitleText}`}>
+                {t.settings.appFontLabel}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                {APP_UI_FONTS.map((f) => {
+                  const selected = appFontId === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => onSetAppFont(f.id)}
+                      style={{ fontFamily: f.sans }}
+                      className={`h-10 px-3 rounded-lg border text-xs font-medium text-left truncate transition-colors ${
+                        selected ? activeChipCls : idleChipCls
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-              {APP_UI_FONTS.map((f) => {
-                const selected = appFontId === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => onSetAppFont(f.id)}
-                    style={{ fontFamily: f.sans }}
-                    className={`h-10 px-3 rounded-lg border text-xs font-medium text-left truncate transition-colors ${
-                      selected ? activeChipCls : idleChipCls
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                );
-              })}
+
+            <div className="space-y-2">
+              <div className={`text-xs font-medium ${subTitleText}`}>
+                {t.settings.appFontSizeLabel}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {APP_UI_FONT_SIZES.map((sz) => {
+                  const selected = appFontSize === sz;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => onSetAppFontSize(sz)}
+                      className={`h-9 px-3 rounded-lg border text-xs font-medium tabular-nums transition-colors inline-flex items-center gap-1.5 ${
+                        selected ? activeChipCls : idleChipCls
+                      }`}
+                    >
+                      <span>{sz}px</span>
+                      {sz === DEFAULT_APP_FONT_SIZE && (
+                        <span className="opacity-75 font-normal">
+                          ({t.settings.appFontSizeDefault})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className={`text-xs ${subTitleText}`}>{t.settings.appFontSizeHint}</p>
             </div>
           </div>
 
@@ -623,8 +659,8 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Mobile PWA Install Section */}
-      {pwaInstall && pwaInstall.isMobile && (
+      {/* App Shortcut / PWA Install Section (Desktop & Mobile) */}
+      {pwaInstall && (
         <section className={`rounded-xl p-5 space-y-3 ${cardSurface}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -641,7 +677,11 @@ export function SettingsView({
                 onClick={pwaInstall.onInstall}
                 className={`h-9 px-4 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 ${activeChipCls}`}
               >
-                <Smartphone className="h-3.5 w-3.5" />
+                {pwaInstall.isMobile ? (
+                  <Smartphone className="h-3.5 w-3.5" />
+                ) : (
+                  <Monitor className="h-3.5 w-3.5" />
+                )}
                 {pwaInstall.hasNativePrompt ? t.pwaInstall.installBtn : t.pwaInstall.howToBtn}
               </button>
             )}
@@ -661,8 +701,10 @@ export function SettingsView({
                     <span>2. {t.pwaInstall.iosStep2}</span>
                   </div>
                 </>
-              ) : (
+              ) : pwaInstall.isMobile ? (
                 <div>{t.pwaInstall.androidStep}</div>
+              ) : (
+                <div>{t.pwaInstall.desktopStep}</div>
               )}
             </div>
           )}
