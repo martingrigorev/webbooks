@@ -51,7 +51,7 @@ export function BookCover({
   } as CSSProperties;
 
   const artwork = showImage ? (
-    <div className="relative h-full w-full overflow-hidden">
+    <div className="absolute inset-0 overflow-hidden">
       <ProtectedImage
         src={book.coverUrl}
         alt={`${book.title} by ${book.author}`}
@@ -61,12 +61,12 @@ export function BookCover({
         loading="lazy"
         fetchPriority={compact ? 'low' : 'auto'}
         onFinalError={() => setImgFailed(true)}
-        className="block h-full w-full object-cover"
+        className="block h-full w-full object-fill"
       />
     </div>
   ) : (
     <div
-      className={`relative h-full w-full flex flex-col justify-between select-none ${
+      className={`absolute inset-0 flex flex-col justify-between select-none ${
         compact ? 'p-1.5' : 'p-4'
       }`}
       style={{
@@ -117,7 +117,7 @@ export function BookCover({
             type="button"
             onClick={onCoverClick}
             aria-label={coverAriaLabel || book.title}
-            className="block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-ring)]"
+            className="absolute inset-0 block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-ring)]"
           >
             {artwork}
           </button>
@@ -131,7 +131,7 @@ export function BookCover({
 
   return (
     <div
-      className={`book-3d-stage relative ${compact ? 'book-3d-stage--compact px-0.5 pb-1' : 'px-1.5 pb-2.5'} ${className}`}
+      className={`book-3d-stage relative ${compact ? 'book-3d-stage--compact px-1.5 pt-1 pb-1.5' : 'px-2.5 pt-2 pb-3'} ${className}`}
       style={bookVars}
     >
       <div className={`book-3d relative z-10 ${compact ? 'book-3d--compact' : ''}`}>
@@ -173,7 +173,7 @@ export function BookCover({
               type="button"
               onClick={onCoverClick}
               aria-label={coverAriaLabel || book.title}
-              className="block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-ring)]"
+              className="absolute inset-0 block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-ring)]"
             >
               {artwork}
             </button>
@@ -187,7 +187,7 @@ export function BookCover({
       {overlay && (
         <div
           className={`pointer-events-none absolute z-30 overflow-hidden ${
-            compact ? 'inset-x-0.5 top-0 bottom-1 rounded-md' : 'inset-x-1.5 top-0 bottom-2.5 rounded-lg'
+            compact ? 'inset-x-1.5 top-1 bottom-1.5 rounded-md' : 'inset-x-2.5 top-2 bottom-3 rounded-lg'
           }`}
         >
           {overlay}

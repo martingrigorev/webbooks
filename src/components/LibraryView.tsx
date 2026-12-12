@@ -422,7 +422,7 @@ export function LibraryView({
               const prog = getBookProgress(progress, book.id, activeProfileId);
               const pct = prog?.percentage || 0;
               return (
-                <article key={book.id} className="book-card-perf group flex flex-col">
+                <article key={book.id} className="group flex flex-col">
                   <BookCover
                     book={book}
                     progressPct={pct}

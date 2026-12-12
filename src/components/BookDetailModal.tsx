@@ -627,7 +627,7 @@ export function BookDetailModal({
                                     src={thumbSrc}
                                     alt={res.title}
                                     referrerPolicy="no-referrer"
-                                    className="h-full w-full object-cover"
+                                    className="h-full w-full object-fill"
                                   />
                                 </button>
                               );
@@ -670,7 +670,7 @@ export function BookDetailModal({
                                         src={res.previewDataUrl || res.coverUrl}
                                         alt={res.title}
                                         referrerPolicy="no-referrer"
-                                        className="h-full w-full object-cover"
+                                        className="h-full w-full object-fill"
                                       />
                                     ) : (
                                       <div className="h-full w-full flex items-center justify-center text-[10px] text-[var(--t-text-muted)]">

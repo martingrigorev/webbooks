@@ -91,7 +91,7 @@ export function getContinueReadingLayout(prefs: GridPrefs): {
 } {
   const isMobileCarousel = prefs.continueMobileCols === 'default';
   const mobileBase = isMobileCarousel
-    ? 'flex overflow-x-auto gap-4 snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 md:grid md:overflow-visible md:pb-0'
+    ? 'flex overflow-x-auto gap-4 snap-x snap-mandatory pt-1 pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 md:grid md:overflow-visible md:pt-0 md:pb-0'
     : `grid ${CONTINUE_MOBILE_GRID_MAP[prefs.continueMobileCols as Exclude<MobileGridCols, 'default'>]}`;
 
   const desktopPart = CONTINUE_DESKTOP_GRID_MAP[prefs.continueDesktopCols];
