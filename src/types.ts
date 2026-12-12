@@ -110,6 +110,7 @@ export interface ReadingProgress {
   percentage: number;
   status: ReadingStatus;
   currentChapterIndex: number;
+  chapterProgressFraction?: number;
   elapsedSeconds: number;
   startedAt?: string;
   lastReadAt?: string;

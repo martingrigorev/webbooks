@@ -46,6 +46,7 @@ interface WebReaderProps {
     percentage: number;
     status?: ReadingStatus;
     currentChapterIndex: number;
+    chapterProgressFraction?: number;
     elapsedDeltaSeconds?: number;
     bookmarks?: Bookmark[];
   }) => Promise<void>;
@@ -119,6 +120,8 @@ interface PageParagraph {
 interface MeasuredPage {
   showHeader: boolean;
   paragraphs: PageParagraph[];
+  charStart?: number;
+  charEnd?: number;
 }
 
 interface FlipAnimState {
@@ -129,6 +132,7 @@ interface FlipAnimState {
   fromPageIndex: number;
   fromChapterIndex: number;
   fromChapterTitle: string;
+  fromChapterCharTotal?: number;
 }
 
 function measureFittingWords(
@@ -230,20 +234,30 @@ export function WebReader({
     !allow3D && prefs.flipMode === 'flipbook' ? 'slide' : prefs.flipMode;
 
   const totalChapters = Math.max(1, book.chapters.length);
+  const chapterCharLengths = useMemo(
+    () => book.chapters.map((ch) => Math.max(1, (ch.content || '').trim().length)),
+    [book.chapters]
+  );
   const chapterWeights = useMemo(() => {
-    const lengths = book.chapters.map((ch) => Math.max(1, (ch.content || '').trim().length));
-    const total = Math.max(1, lengths.reduce((sum, len) => sum + len, 0));
+    const total = Math.max(1, chapterCharLengths.reduce((sum, len) => sum + len, 0));
     let acc = 0;
-    return lengths.map((len) => {
+    return chapterCharLengths.map((len) => {
       const start = acc / total;
       const fraction = len / total;
       acc += len;
       return { start, end: acc / total, fraction };
     });
-  }, [book.chapters]);
+  }, [chapterCharLengths]);
 
   const initialResume = useMemo(() => {
     const savedCh = Math.min(book.chapters.length - 1, Math.max(0, progress?.currentChapterIndex || 0));
+    const savedFraction =
+      typeof progress?.chapterProgressFraction === 'number' && !isNaN(progress.chapterProgressFraction)
+        ? Math.max(0, Math.min(1, progress.chapterProgressFraction))
+        : null;
+    if (savedFraction !== null) {
+      return { chapterIndex: savedCh, inChapterFraction: savedFraction };
+    }
     const savedPct = Math.max(0, Math.min(100, progress?.percentage || 0));
     if (savedPct <= 0 || chapterWeights.length === 0) {
       return { chapterIndex: savedCh, inChapterFraction: null as number | null };
@@ -334,15 +348,18 @@ export function WebReader({
 
   const sessionStartRef = useRef<number>(Date.now());
   const manualExitRef = useRef(false);
+  const lastFlushedKeyRef = useRef<string>('');
   const latestProgressRef = useRef<{
     bookId: string;
     chapterIndex: number;
     pct: number;
+    chapterProgressFraction: number;
     onSaveProgress: typeof onSaveProgress;
   }>({
     bookId: book.id,
     chapterIndex,
     pct: progress?.percentage || 0,
+    chapterProgressFraction: initialResume.inChapterFraction ?? 0,
     onSaveProgress,
   });
   const readerRootRef = useRef<HTMLDivElement>(null);
@@ -351,6 +368,8 @@ export function WebReader({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const startAtEndOfChapterRef = useRef(false);
   const pendingChapterFractionRef = useRef<number | null>(initialResume.inChapterFraction);
+  const charAnchorRef = useRef<number>(initialResume.inChapterFraction ?? 0);
+  const prevChapterForLayoutRef = useRef<number>(initialResume.chapterIndex);
   const userNavigatedRef = useRef(false);
   const carouselTimerRef = useRef<number | null>(null);
   const flipTimerRef = useRef<number | null>(null);
@@ -471,27 +490,57 @@ export function WebReader({
         // ignore
       }
     }
+    if (userNavigatedRef.current) {
+      const now = Date.now();
+      const deltaSec = Math.max(0, Math.round((now - sessionStartRef.current) / 1000));
+      sessionStartRef.current = now;
+      const {
+        bookId,
+        chapterIndex: chIdx,
+        pct,
+        chapterProgressFraction: chFrac,
+        onSaveProgress: save,
+      } = latestProgressRef.current;
+      const key = `${chIdx}:${pct}:${Math.round(chFrac * 1000)}`;
+      if (key !== lastFlushedKeyRef.current || deltaSec > 0) {
+        lastFlushedKeyRef.current = key;
+        try {
+          await save({
+            bookId,
+            percentage: pct,
+            status: pct >= 100 ? 'finished' : 'reading',
+            currentChapterIndex: chIdx,
+            chapterProgressFraction: chFrac,
+            elapsedDeltaSeconds: deltaSec,
+          });
+        } catch {
+          // ignore
+        }
+      }
+    }
     onExit();
   }, [onExit]);
 
   // Exact DOM-measured pagination into discrete sheets
   useLayoutEffect(() => {
+    const chapterChanged = prevChapterForLayoutRef.current !== chapterIndex;
+    prevChapterForLayoutRef.current = chapterIndex;
+
     if (effectiveFlipMode === 'scroll' || isNativePdf) {
       setPages([{ showHeader: true, paragraphs: paragraphs.map((text) => ({ text })) }]);
       setCurrentPage(0);
       if (effectiveFlipMode === 'scroll') {
-        const targetScrollFrac = pendingChapterFractionRef.current;
+        let targetScrollFrac: number | null = pendingChapterFractionRef.current;
         pendingChapterFractionRef.current = null;
-        if (targetScrollFrac !== null) {
-          setScrollFraction(targetScrollFrac);
-        } else {
-          setScrollFraction(0);
+        if (targetScrollFrac === null) {
+          targetScrollFrac = chapterChanged ? 0 : charAnchorRef.current;
         }
+        setScrollFraction(targetScrollFrac);
         requestAnimationFrame(() => {
           const el = scrollContainerRef.current;
           if (!el) return;
           const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-          el.scrollTop = targetScrollFrac !== null ? targetScrollFrac * maxScroll : 0;
+          el.scrollTop = targetScrollFrac * maxScroll;
         });
       }
       return;
@@ -538,9 +587,17 @@ export function WebReader({
     let currentBlocks: PageParagraph[] = [];
     let showHeader = true;
     let usedHeight = Math.min(headerHeight, Math.floor(contentHeight * 0.45));
+    let chapterCharsProcessed = 0;
+    let pageCharStart = 0;
 
     const pushPage = () => {
-      nextPages.push({ showHeader, paragraphs: currentBlocks });
+      nextPages.push({
+        showHeader,
+        paragraphs: currentBlocks,
+        charStart: pageCharStart,
+        charEnd: chapterCharsProcessed,
+      });
+      pageCharStart = chapterCharsProcessed;
       currentBlocks = [];
       showHeader = false;
       usedHeight = 0;
@@ -565,6 +622,7 @@ export function WebReader({
           }
           scratchP.textContent = remainingWords[0];
           currentBlocks.push({ text: remainingWords[0], continued: isContinuation });
+          chapterCharsProcessed += remainingWords[0].length + 1;
           remainingWords = remainingWords.slice(1);
           pushPage();
           isContinuation = true;
@@ -576,6 +634,7 @@ export function WebReader({
         const chunkHeight = scratchP.offsetHeight;
 
         currentBlocks.push({ text: chunkText, continued: isContinuation });
+        chapterCharsProcessed += chunkText.length + 1;
 
         if (fitCount === remainingWords.length) {
           usedHeight += chunkHeight + prefs.paraSpacing;
@@ -589,18 +648,31 @@ export function WebReader({
     }
 
     if (currentBlocks.length > 0 || nextPages.length === 0) {
-      nextPages.push({ showHeader, paragraphs: currentBlocks });
+      nextPages.push({
+        showHeader,
+        paragraphs: currentBlocks,
+        charStart: pageCharStart,
+        charEnd: chapterCharsProcessed,
+      });
     }
 
     measureEl.innerHTML = '';
 
     setPages(nextPages);
-    setCurrentPage((prev) => {
+    setCurrentPage(() => {
       if (pendingChapterFractionRef.current !== null) {
         const frac = Math.max(0, Math.min(1, pendingChapterFractionRef.current));
         pendingChapterFractionRef.current = null;
-        const maxIdx = Math.max(0, nextPages.length - 1);
-        const idx = Math.round(frac * maxIdx);
+        const totalMeasured = Math.max(1, nextPages[nextPages.length - 1]?.charEnd || 1);
+        const targetChar = frac * totalMeasured;
+        let idx = Math.max(0, nextPages.length - 1);
+        for (let p = 0; p < nextPages.length; p += 1) {
+          const pEnd = nextPages[p].charEnd ?? 0;
+          if (targetChar <= 0 ? p === 0 : pEnd > targetChar || pEnd >= targetChar) {
+            idx = p;
+            break;
+          }
+        }
         return isDoubleSpread ? idx - (idx % 2) : idx;
       }
       if (startAtEndOfChapterRef.current) {
@@ -608,8 +680,22 @@ export function WebReader({
         const lastIdx = nextPages.length - 1;
         return isDoubleSpread ? lastIdx - (lastIdx % 2) : lastIdx;
       }
-      const clamped = Math.min(prev, Math.max(0, nextPages.length - 1));
-      return isDoubleSpread ? clamped - (clamped % 2) : clamped;
+      if (chapterChanged) {
+        return 0;
+      }
+      // Same chapter — preserve exact character position when font size, margins, or layout change
+      const anchorFrac = Math.max(0, Math.min(1, charAnchorRef.current));
+      const totalMeasured = Math.max(1, nextPages[nextPages.length - 1]?.charEnd || 1);
+      const targetChar = anchorFrac * totalMeasured;
+      let idx = Math.max(0, nextPages.length - 1);
+      for (let p = 0; p < nextPages.length; p += 1) {
+        const pEnd = nextPages[p].charEnd ?? 0;
+        if (targetChar <= 0 ? p === 0 : pEnd > targetChar) {
+          idx = p;
+          break;
+        }
+      }
+      return isDoubleSpread ? idx - (idx % 2) : idx;
     });
   }, [
     book.author,
@@ -648,9 +734,139 @@ export function WebReader({
   const hasPrev = canCycle;
   const hasNext = canCycle;
 
+  const isPaginatedMode = effectiveFlipMode !== 'scroll' && !isNativePdf;
+
+  const estimatedBookTotalPages = Math.max(
+    1,
+    book.pageCount || Math.round((book.wordCount || 260) / 260) || 1
+  );
+
+  const measuredChapterTotalChars = useMemo(
+    () =>
+      Math.max(
+        1,
+        pages[pages.length - 1]?.charEnd ||
+          chapterCharLengths[chapterIndex] ||
+          (currentChapter?.content || '').length ||
+          1
+      ),
+    [chapterCharLengths, chapterIndex, currentChapter?.content, pages]
+  );
+
+  const getSheetBookPageRange = useCallback(
+    (
+      chIdx: number,
+      page: MeasuredPage | undefined,
+      pageNum: number,
+      pgTotal: number,
+      chCharTotal?: number
+    ): { startPage: number; endPage: number } => {
+      const w = chapterWeights[chIdx] || { start: 0, end: 1, fraction: 1 };
+      const charTotal =
+        chCharTotal ||
+        (chIdx === chapterIndex ? measuredChapterTotalChars : 0) ||
+        chapterCharLengths[chIdx] ||
+        1;
+      let inChStart: number;
+      let inChEnd: number;
+      if (
+        isPaginatedMode &&
+        page &&
+        typeof page.charStart === 'number' &&
+        typeof page.charEnd === 'number' &&
+        charTotal > 0
+      ) {
+        inChStart = page.charStart / charTotal;
+        inChEnd = page.charEnd / charTotal;
+      } else {
+        inChStart = Math.max(0, pageNum - 1) / Math.max(1, pgTotal);
+        inChEnd = Math.min(1, pageNum / Math.max(1, pgTotal));
+      }
+      const bookStartFrac = Math.max(
+        0,
+        Math.min(0.999999, w.start + w.fraction * inChStart)
+      );
+      const bookEndFrac = Math.max(
+        bookStartFrac,
+        Math.min(0.999999, w.start + w.fraction * Math.max(inChStart, inChEnd - 0.00001))
+      );
+      const startPage = Math.max(
+        1,
+        Math.min(estimatedBookTotalPages, Math.floor(bookStartFrac * estimatedBookTotalPages) + 1)
+      );
+      const endPage = Math.max(
+        startPage,
+        Math.min(estimatedBookTotalPages, Math.floor(bookEndFrac * estimatedBookTotalPages) + 1)
+      );
+      return { startPage, endPage };
+    },
+    [
+      chapterCharLengths,
+      chapterIndex,
+      chapterWeights,
+      estimatedBookTotalPages,
+      isPaginatedMode,
+      measuredChapterTotalChars,
+    ]
+  );
+
+  const getSheetBookPage = useCallback(
+    (
+      chIdx: number,
+      page: MeasuredPage | undefined,
+      pageNum: number,
+      pgTotal: number,
+      chCharTotal?: number
+    ) => getSheetBookPageRange(chIdx, page, pageNum, pgTotal, chCharTotal).startPage,
+    [getSheetBookPageRange]
+  );
+
   const curWeight = chapterWeights[chapterIndex] || { start: 0, end: 1, fraction: 1 };
+  const endMeasuredPage = pages[visiblePageEnd - 1];
   const inChapterFraction =
-    effectiveFlipMode === 'scroll' ? scrollFraction : visiblePageEnd / totalPages;
+    effectiveFlipMode === 'scroll'
+      ? scrollFraction
+      : endMeasuredPage &&
+        typeof endMeasuredPage.charEnd === 'number' &&
+        measuredChapterTotalChars > 0
+      ? endMeasuredPage.charEnd / measuredChapterTotalChars
+      : visiblePageEnd / totalPages;
+
+  useEffect(() => {
+    if (effectiveFlipMode === 'scroll') {
+      charAnchorRef.current = scrollFraction;
+      return;
+    }
+    const curSheet = pages[safePageIndex];
+    if (curSheet && typeof curSheet.charStart === 'number' && measuredChapterTotalChars > 0) {
+      if (safePageIndex === 0) {
+        charAnchorRef.current = 0;
+      } else {
+        const anchorChar = curSheet.charStart + 1;
+        charAnchorRef.current = Math.max(0, Math.min(1, anchorChar / measuredChapterTotalChars));
+      }
+    }
+  }, [effectiveFlipMode, measuredChapterTotalChars, pages, safePageIndex, scrollFraction]);
+
+  const leftRange = getSheetBookPageRange(
+    chapterIndex,
+    pages[safePageIndex],
+    safePageIndex + 1,
+    totalPages,
+    measuredChapterTotalChars
+  );
+  const globalLeftPage = leftRange.startPage;
+  const hasRightSpreadPage = isPaginatedMode && isDoubleSpread && safePageIndex + 1 < totalPages;
+  const rightRange = hasRightSpreadPage
+    ? getSheetBookPageRange(
+        chapterIndex,
+        pages[safePageIndex + 1],
+        safePageIndex + 2,
+        totalPages,
+        measuredChapterTotalChars
+      )
+    : null;
+
   const overallFraction = isNativePdf
     ? Math.max((progress?.percentage || 10) / 100, 0.1)
     : totalChapters === 1 && totalPages === 1
@@ -661,59 +877,107 @@ export function WebReader({
     ? Math.max(progress?.percentage || 10, 10)
     : Math.min(100, Math.max(1, Math.round(overallFraction * 100)));
 
-  const estimatedBookTotalPages = Math.max(totalPages, book.pageCount || totalPages);
-  const globalCurrentPage = Math.max(
-    1,
-    Math.min(estimatedBookTotalPages, Math.round(overallFraction * estimatedBookTotalPages))
-  );
-
-  const getGlobalPageNumber = useCallback(
-    (chIdx: number, pageNum: number, pgTotal: number) => {
-      const w = chapterWeights[chIdx] || { start: 0, end: 1, fraction: 1 };
-      const frac = Math.max(0, Math.min(1, w.start + w.fraction * (pageNum / Math.max(1, pgTotal))));
-      return Math.max(
+  const globalCurrentPage = isPaginatedMode
+    ? rightRange?.endPage ?? leftRange.endPage
+    : Math.max(
         1,
-        Math.min(estimatedBookTotalPages, Math.round(frac * estimatedBookTotalPages))
+        Math.min(
+          estimatedBookTotalPages,
+          Math.floor(Math.min(0.999999, overallFraction) * estimatedBookTotalPages) + 1
+        )
       );
-    },
-    [chapterWeights, estimatedBookTotalPages]
-  );
+  const footerRangeEnd = isPaginatedMode
+    ? rightRange?.endPage ?? leftRange.endPage
+    : globalCurrentPage;
+  const footerPageLabel = isPaginatedMode
+    ? footerRangeEnd > globalLeftPage
+      ? `${globalLeftPage}–${footerRangeEnd}`
+      : `${globalLeftPage}`
+    : `${globalCurrentPage}`;
 
   useEffect(() => {
     latestProgressRef.current = {
       bookId: book.id,
       chapterIndex,
       pct: computedPct,
+      chapterProgressFraction: inChapterFraction,
       onSaveProgress,
     };
-  }, [book.id, chapterIndex, computedPct, onSaveProgress]);
+  }, [book.id, chapterIndex, computedPct, inChapterFraction, onSaveProgress]);
 
   useEffect(() => {
     if (!userNavigatedRef.current) return;
     const timer = window.setTimeout(() => {
-      const { bookId, chapterIndex: chIdx, pct, onSaveProgress: save } = latestProgressRef.current;
+      const now = Date.now();
+      const deltaSec = Math.max(0, Math.round((now - sessionStartRef.current) / 1000));
+      sessionStartRef.current = now;
+      const {
+        bookId,
+        chapterIndex: chIdx,
+        pct,
+        chapterProgressFraction: chFrac,
+        onSaveProgress: save,
+      } = latestProgressRef.current;
+      lastFlushedKeyRef.current = `${chIdx}:${pct}:${Math.round(chFrac * 1000)}`;
       void save({
         bookId,
         percentage: pct,
         status: pct >= 100 ? 'finished' : 'reading',
         currentChapterIndex: chIdx,
-      });
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [chapterIndex, computedPct]);
-
-  useEffect(() => {
-    return () => {
-      if (manualExitRef.current) return;
-      const deltaSec = Math.max(0, Math.round((Date.now() - sessionStartRef.current) / 1000));
-      const { bookId, chapterIndex: chIdx, pct, onSaveProgress: save } = latestProgressRef.current;
-      void save({
-        bookId,
-        percentage: pct,
-        status: pct >= 100 ? 'finished' : 'reading',
-        currentChapterIndex: chIdx,
+        chapterProgressFraction: chFrac,
         elapsedDeltaSeconds: deltaSec,
       });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [chapterIndex, computedPct, safePageIndex, scrollFraction]);
+
+  useEffect(() => {
+    const flushSave = () => {
+      if (!userNavigatedRef.current) return;
+      const now = Date.now();
+      const deltaSec = Math.max(0, Math.round((now - sessionStartRef.current) / 1000));
+      const {
+        bookId,
+        chapterIndex: chIdx,
+        pct,
+        chapterProgressFraction: chFrac,
+        onSaveProgress: save,
+      } = latestProgressRef.current;
+      const key = `${chIdx}:${pct}:${Math.round(chFrac * 1000)}`;
+      if (key === lastFlushedKeyRef.current && deltaSec === 0) return;
+      sessionStartRef.current = now;
+      lastFlushedKeyRef.current = key;
+      void save({
+        bookId,
+        percentage: pct,
+        status: pct >= 100 ? 'finished' : 'reading',
+        currentChapterIndex: chIdx,
+        chapterProgressFraction: chFrac,
+        elapsedDeltaSeconds: deltaSec,
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushSave();
+      }
+    };
+
+    const handlePageHide = () => {
+      flushSave();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      if (!manualExitRef.current) {
+        flushSave();
+      }
     };
   }, []);
 
@@ -733,11 +997,14 @@ export function WebReader({
           : nextIdx === chapterIndex
           ? latestProgressRef.current.pct
           : estimatedChapterStartPct;
+      const chFrac = nextIdx === chapterIndex ? latestProgressRef.current.chapterProgressFraction : 0;
+      lastFlushedKeyRef.current = `${nextIdx}:${pct}:${Math.round(chFrac * 1000)}`;
       await onSaveProgress({
         bookId: book.id,
         percentage: pct,
         status: statusOverride || (pct >= 100 ? 'finished' : 'reading'),
         currentChapterIndex: nextIdx,
+        chapterProgressFraction: chFrac,
         elapsedDeltaSeconds: deltaSec,
       });
       setSyncBadge(true);
@@ -759,13 +1026,23 @@ export function WebReader({
         fromPageIndex: safePageIndex,
         fromChapterIndex: chapterIndex,
         fromChapterTitle: currentChapter?.title || '',
+        fromChapterCharTotal: measuredChapterTotalChars,
       });
       const durationMs = isDoubleSpread ? 420 : 360;
       flipTimerRef.current = window.setTimeout(() => {
         setFlipAnim((cur) => (cur?.id === id ? null : cur));
       }, durationMs);
     },
-    [chapterIndex, currentChapter?.title, effectiveFlipMode, isDoubleSpread, isNativePdf, pages, safePageIndex]
+    [
+      chapterIndex,
+      currentChapter?.title,
+      effectiveFlipMode,
+      isDoubleSpread,
+      isNativePdf,
+      measuredChapterTotalChars,
+      pages,
+      safePageIndex,
+    ]
   );
 
   const goToChapter = useCallback(
@@ -819,9 +1096,15 @@ export function WebReader({
           }
           return;
         }
-        const maxIdx = Math.max(0, totalPages - 1);
-        const rawTarget = Math.round(inChFrac * maxIdx);
-        const aligned = isDoubleSpread ? rawTarget - (rawTarget % 2) : rawTarget;
+        const targetChar = inChFrac * measuredChapterTotalChars;
+        let matchedIdx = Math.max(0, totalPages - 1);
+        for (let p = 0; p < pages.length; p += 1) {
+          if ((pages[p].charEnd ?? 0) >= targetChar) {
+            matchedIdx = p;
+            break;
+          }
+        }
+        const aligned = isDoubleSpread ? matchedIdx - (matchedIdx % 2) : matchedIdx;
         setSkipNextAnim(false);
         setTurnDir(aligned >= safePageIndex ? 'next' : 'prev');
         setCurrentPage(aligned);
@@ -838,7 +1121,17 @@ export function WebReader({
         void syncProgress(targetChIdx, clampedPct);
       }
     },
-    [chapterIndex, chapterWeights, effectiveFlipMode, isDoubleSpread, safePageIndex, syncProgress, totalPages]
+    [
+      chapterIndex,
+      chapterWeights,
+      effectiveFlipMode,
+      isDoubleSpread,
+      measuredChapterTotalChars,
+      pages,
+      safePageIndex,
+      syncProgress,
+      totalPages,
+    ]
   );
 
   const handleNext = useCallback(
@@ -919,6 +1212,7 @@ export function WebReader({
     (dir: 'next' | 'prev') => {
       if (dir === 'next' && !hasNext) return;
       if (dir === 'prev' && !hasPrev) return;
+      userNavigatedRef.current = true;
 
       if (effectiveFlipMode === 'flipbook') {
         setCarouselTransition(false);
@@ -979,6 +1273,7 @@ export function WebReader({
       bookId: book.id,
       percentage: computedPct,
       currentChapterIndex: chapterIndex,
+      chapterProgressFraction: inChapterFraction,
       bookmarks: nextBookmarks,
     });
   };
@@ -989,6 +1284,7 @@ export function WebReader({
       bookId: book.id,
       percentage: computedPct,
       currentChapterIndex: chapterIndex,
+      chapterProgressFraction: inChapterFraction,
       bookmarks: nextBookmarks,
     });
   };
@@ -1288,11 +1584,23 @@ export function WebReader({
     pageNum: number,
     alignNum: 'left' | 'right' | 'center',
     chapterTransitionHint?: string,
-    chapterCtx?: { index: number; title: string; pageTotal: number }
+    chapterCtx?: { index: number; title: string; pageTotal: number; charTotal?: number },
+    hidePageNum = false
   ) => {
     const chIdx = chapterCtx ? chapterCtx.index : chapterIndex;
     const chTitle = chapterCtx ? chapterCtx.title : currentChapter?.title;
     const pgTotal = chapterCtx ? chapterCtx.pageTotal : totalPages;
+    const pageRange =
+      page && !hidePageNum
+        ? getSheetBookPageRange(chIdx, page, pageNum, pgTotal, chapterCtx?.charTotal)
+        : null;
+    const displayedPageLabel = pageRange
+      ? isDoubleSpread
+        ? `${alignNum === 'right' ? pageRange.endPage : pageRange.startPage}`
+        : pageRange.startPage === pageRange.endPage
+        ? `${pageRange.startPage}`
+        : `${pageRange.startPage}–${pageRange.endPage}`
+      : null;
 
     return (
       <div
@@ -1368,7 +1676,7 @@ export function WebReader({
                 : 'text-center'
             }`}
           >
-            {page ? `${getGlobalPageNumber(chIdx, pageNum, pgTotal)} / ${estimatedBookTotalPages}` : ''}
+            {displayedPageLabel !== null ? `${displayedPageLabel} / ${estimatedBookTotalPages}` : ''}
           </div>
         )}
       </div>
@@ -1670,22 +1978,36 @@ export function WebReader({
 
   const tocContent = (
     <div className="space-y-1">
-      {book.chapters.map((ch, idx) => (
-        <button
-          key={ch.id}
-          type="button"
-          onClick={() => {
-            goToChapter(idx);
-            setDrawerTab('none');
-          }}
-          className={`w-full min-h-[42px] text-left px-3 py-2 rounded-lg text-xs transition-colors ${
-            idx === chapterIndex ? `${th.activeBtn} font-medium` : th.hoverRow
-          }`}
-        >
-          <span className="font-mono opacity-60 mr-2">{idx + 1}.</span>
-          {ch.title}
-        </button>
-      ))}
+      {book.chapters.map((ch, idx) => {
+        const chStartPage = Math.max(
+          1,
+          Math.min(
+            estimatedBookTotalPages,
+            Math.floor(Math.min(0.999999, chapterWeights[idx]?.start || 0) * estimatedBookTotalPages) + 1
+          )
+        );
+        return (
+          <button
+            key={ch.id}
+            type="button"
+            onClick={() => {
+              goToChapter(idx);
+              setDrawerTab('none');
+            }}
+            className={`w-full min-h-[42px] text-left px-3 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 ${
+              idx === chapterIndex ? `${th.activeBtn} font-medium` : th.hoverRow
+            }`}
+          >
+            <span className="truncate">
+              <span className="font-mono opacity-60 mr-2">{idx + 1}.</span>
+              {ch.title}
+            </span>
+            <span className="font-mono text-[11px] opacity-60 shrink-0 tabular-nums">
+              {chStartPage}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 
@@ -2295,6 +2617,7 @@ export function WebReader({
                           index: activeFlip.fromChapterIndex,
                           title: activeFlip.fromChapterTitle,
                           pageTotal: Math.max(1, activeFlip.fromPages.length),
+                          charTotal: activeFlip.fromChapterCharTotal,
                         }
                       : undefined;
 
@@ -2317,6 +2640,68 @@ export function WebReader({
                         ? activeFlip.fromPageIndex + 2
                         : safePageIndex + 2;
                     const rightCtx = activeFlip?.dir === 'prev' ? fromCtx : undefined;
+
+                    const baseLeftBookNum = getSheetBookPage(
+                      leftCtx ? leftCtx.index : chapterIndex,
+                      leftPage,
+                      leftNum,
+                      leftCtx ? leftCtx.pageTotal : totalPages,
+                      leftCtx?.charTotal
+                    );
+                    const baseRightBookNum = rightPage
+                      ? getSheetBookPageRange(
+                          rightCtx ? rightCtx.index : chapterIndex,
+                          rightPage,
+                          rightNum,
+                          rightCtx ? rightCtx.pageTotal : totalPages,
+                          rightCtx?.charTotal
+                        ).endPage
+                      : null;
+                    const hideBaseRightNum =
+                      baseRightBookNum !== null && baseRightBookNum <= baseLeftBookNum;
+
+                    const flipPrevLeftBookNum = activeFlip
+                      ? getSheetBookPage(
+                          activeFlip.fromChapterIndex,
+                          activeFlip.fromPages[activeFlip.fromPageIndex],
+                          activeFlip.fromPageIndex + 1,
+                          Math.max(1, activeFlip.fromPages.length),
+                          activeFlip.fromChapterCharTotal
+                        )
+                      : null;
+                    const flipPrevRightBookNum =
+                      activeFlip && activeFlip.fromPages[activeFlip.fromPageIndex + 1]
+                        ? getSheetBookPageRange(
+                            activeFlip.fromChapterIndex,
+                            activeFlip.fromPages[activeFlip.fromPageIndex + 1],
+                            activeFlip.fromPageIndex + 2,
+                            Math.max(1, activeFlip.fromPages.length),
+                            activeFlip.fromChapterCharTotal
+                          ).endPage
+                        : null;
+                    const hideFlipFrontRightNum =
+                      flipPrevRightBookNum !== null &&
+                      flipPrevLeftBookNum !== null &&
+                      flipPrevRightBookNum <= flipPrevLeftBookNum;
+
+                    const newLeftBookNum = getSheetBookPage(
+                      chapterIndex,
+                      pages[safePageIndex],
+                      safePageIndex + 1,
+                      totalPages,
+                      measuredChapterTotalChars
+                    );
+                    const newRightBookNum = pages[safePageIndex + 1]
+                      ? getSheetBookPageRange(
+                          chapterIndex,
+                          pages[safePageIndex + 1],
+                          safePageIndex + 2,
+                          totalPages,
+                          measuredChapterTotalChars
+                        ).endPage
+                      : null;
+                    const hideFlipBackRightNum =
+                      newRightBookNum !== null && newRightBookNum <= newLeftBookNum;
 
                     return (
                       <>
@@ -2347,7 +2732,14 @@ export function WebReader({
                             aria-hidden="true"
                             className={`pointer-events-none absolute inset-y-0 left-0 w-7 bg-gradient-to-r ${th.spineShadow}`}
                           />
-                          {renderPageContent(rightPage, rightNum, 'right', undefined, rightCtx)}
+                          {renderPageContent(
+                            rightPage,
+                            rightNum,
+                            'right',
+                            undefined,
+                            rightCtx,
+                            hideBaseRightNum
+                          )}
                           {activeFlip?.dir === 'next' && (
                             <div
                               aria-hidden="true"
@@ -2387,7 +2779,8 @@ export function WebReader({
                                     activeFlip.fromPageIndex + 2,
                                     'right',
                                     undefined,
-                                    fromCtx
+                                    fromCtx,
+                                    hideFlipFrontRightNum
                                   )
                                 : renderPageContent(
                                     activeFlip.fromPages[activeFlip.fromPageIndex],
@@ -2426,7 +2819,10 @@ export function WebReader({
                                 : renderPageContent(
                                     pages[safePageIndex + 1],
                                     safePageIndex + 2,
-                                    'right'
+                                    'right',
+                                    undefined,
+                                    undefined,
+                                    hideFlipBackRightNum
                                   )}
                               <div
                                 aria-hidden="true"
@@ -2473,6 +2869,7 @@ export function WebReader({
                           index: activeFlip.fromChapterIndex,
                           title: activeFlip.fromChapterTitle,
                           pageTotal: Math.max(1, activeFlip.fromPages.length),
+                          charTotal: activeFlip.fromChapterCharTotal,
                         }
                       : undefined;
                     const basePage =
@@ -2632,7 +3029,7 @@ export function WebReader({
             {!isNativePdf && (
               <div className="flex items-center gap-3 px-1">
                 <span className="shrink-0">
-                  {globalCurrentPage}/{estimatedBookTotalPages}
+                  {footerPageLabel}/{estimatedBookTotalPages}
                 </span>
                 <input
                   type="range"
@@ -2703,7 +3100,7 @@ export function WebReader({
             <div className="flex items-center gap-2 shrink-0">
               <span>
                 {!isNativePdf
-                  ? `${t.reader.pageOf} ${globalCurrentPage}/${estimatedBookTotalPages} · `
+                  ? `${t.reader.pageOf} ${footerPageLabel}/${estimatedBookTotalPages} · `
                   : ''}
                 {computedPct}%
               </span>

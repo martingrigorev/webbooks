@@ -269,6 +269,11 @@ html.midnight {
 /* =========================================================================
    3D Book Covers (optional setting — smooth & crisp transition)
    ========================================================================= */
+.book-card-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+
 .book-3d-stage {
   perspective: 960px;
   perspective-origin: 42% 50%;
@@ -285,7 +290,6 @@ html.midnight {
   transform-style: preserve-3d;
   transform: rotateY(-21deg) rotateX(1.8deg);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 .book-3d--compact {
@@ -295,12 +299,14 @@ html.midnight {
 .group:hover .book-3d,
 .book-3d-stage:hover .book-3d,
 tr:hover .book-3d {
+  will-change: transform;
   transform: rotateY(-31deg) rotateX(1.2deg) translateY(-3px) scale(1.02);
 }
 
 .group:hover .book-3d--compact,
 .book-3d-stage:hover .book-3d--compact,
 tr:hover .book-3d--compact {
+  will-change: transform;
   transform: rotateY(-28deg) rotateX(1.2deg) translateY(-1.5px) scale(1.035);
 }
 
@@ -357,6 +363,30 @@ tr:hover .book-3d--compact {
       #d8cebc 2.6px
     );
   box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.16), inset 0 -2px 3px rgba(0, 0, 0, 0.16);
+}
+
+.book-3d-bookmark {
+  position: absolute;
+  top: 0;
+  bottom: -7px;
+  width: 4px;
+  border-radius: 0 0 1px 1px;
+  background: linear-gradient(180deg, #991b1b 0%, #dc2626 65%, #b91c1c 100%);
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.25),
+    0 2px 4px rgba(0, 0, 0, 0.35);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 89%, 0 100%);
+  pointer-events: none;
+}
+
+.book-3d--compact .book-3d-bookmark {
+  bottom: -4px;
+  width: 3px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 86%, 0 100%);
+}
+
+.book-3d-bookmark--done {
+  background: linear-gradient(180deg, #065f46 0%, #10b981 65%, #059669 100%);
 }
 
 .book-3d-back {

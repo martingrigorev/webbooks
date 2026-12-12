@@ -490,14 +490,19 @@ export default function App() {
   );
 
   const activeProfile = useMemo(() => {
+    const pId = authUser?.profileId || snapshot?.profiles?.[0]?.id || 'profile-alex';
+    const existing = snapshot?.profiles?.find(
+      (p) => p.id === pId || p.id === authUser?.profileId || (authUser?.id && p.ownerId === authUser.id)
+    );
     return {
-      id: authUser?.id || 'user-admin',
-      name: authUser?.displayName || authUser?.username || 'Reader',
-      avatarColor: '#2563EB',
-      createdAt: authUser?.createdAt || new Date().toISOString(),
-      dailyGoalMinutes: 30,
+      id: existing?.id || pId,
+      name: existing?.name || authUser?.displayName || authUser?.username || 'Reader',
+      avatarColor: existing?.avatarColor || '#2563EB',
+      createdAt: existing?.createdAt || authUser?.createdAt || new Date().toISOString(),
+      dailyGoalMinutes: existing?.dailyGoalMinutes || 30,
+      ownerId: existing?.ownerId || authUser?.id,
     };
-  }, [authUser]);
+  }, [authUser, snapshot?.profiles]);
 
   const counts = useMemo(() => {
     if (!snapshot || !activeProfile) {
@@ -506,7 +511,9 @@ export default function App() {
     const authorsSet = new Set(snapshot.books.map((b) => b.author));
     const seriesSet = new Set(snapshot.books.map((b) => b.series).filter(Boolean));
     const readingCount = snapshot.progress.filter(
-      (p) => p.profileId === activeProfile.id && p.status === 'reading'
+      (p) =>
+        (p.profileId === activeProfile.id || p.profileId === authUser?.profileId) &&
+        p.status === 'reading'
     ).length;
 
     return {
@@ -516,7 +523,7 @@ export default function App() {
       series: seriesSet.size,
       collections: snapshot.collections.length,
     };
-  }, [snapshot, activeProfile]);
+  }, [snapshot, activeProfile, authUser?.profileId]);
 
   const displayedBooks = useMemo(() => {
     if (!snapshot) return [];
@@ -649,6 +656,7 @@ export default function App() {
     percentage: number;
     status?: ReadingStatus;
     currentChapterIndex?: number;
+    chapterProgressFraction?: number;
     elapsedDeltaSeconds?: number;
     bookmarks?: Bookmark[];
   }) => {
@@ -657,7 +665,9 @@ export default function App() {
       if (!prev) return prev;
       const now = new Date().toISOString();
       const idx = prev.progress.findIndex(
-        (p) => p.bookId === payload.bookId && p.profileId === activeProfile.id
+        (p) =>
+          p.bookId === payload.bookId &&
+          (p.profileId === activeProfile.id || p.profileId === authUser?.profileId)
       );
       const nextProgress = [...prev.progress];
       const pct = Math.max(0, Math.min(100, Math.round(payload.percentage)));
@@ -670,6 +680,10 @@ export default function App() {
           percentage: pct,
           status,
           currentChapterIndex: payload.currentChapterIndex ?? cur.currentChapterIndex,
+          chapterProgressFraction:
+            payload.chapterProgressFraction !== undefined
+              ? payload.chapterProgressFraction
+              : cur.chapterProgressFraction,
           elapsedSeconds: cur.elapsedSeconds + (payload.elapsedDeltaSeconds || 0),
           lastReadAt: now,
           bookmarks: payload.bookmarks !== undefined ? payload.bookmarks : cur.bookmarks,
@@ -681,6 +695,7 @@ export default function App() {
           percentage: pct,
           status,
           currentChapterIndex: payload.currentChapterIndex || 0,
+          chapterProgressFraction: payload.chapterProgressFraction,
           elapsedSeconds: payload.elapsedDeltaSeconds || 0,
           startedAt: now,
           lastReadAt: now,
@@ -690,27 +705,34 @@ export default function App() {
       return { ...prev, progress: nextProgress };
     });
 
-    const res = await fetch('/api/progress', {
-      method: 'PUT',
-      credentials: 'include',
-      headers: authHeaders(),
-      body: JSON.stringify({
-        ...payload,
-        profileId: activeProfile.id,
-      }),
-    });
-    if (!res.ok) return;
-    const { progress } = (await res.json()) as { progress: ReadingProgress };
-    setSnapshot((prev) => {
-      if (!prev) return prev;
-      const idx = prev.progress.findIndex(
-        (p) => p.bookId === progress.bookId && p.profileId === progress.profileId
-      );
-      const nextProgress = [...prev.progress];
-      if (idx >= 0) nextProgress[idx] = progress;
-      else nextProgress.push(progress);
-      return { ...prev, progress: nextProgress };
-    });
+    try {
+      const res = await fetch('/api/progress', {
+        method: 'PUT',
+        credentials: 'include',
+        keepalive: true,
+        headers: authHeaders(),
+        body: JSON.stringify({
+          ...payload,
+          profileId: activeProfile.id,
+        }),
+      });
+      if (!res.ok) return;
+      const { progress } = (await res.json()) as { progress: ReadingProgress };
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        const idx = prev.progress.findIndex(
+          (p) =>
+            p.bookId === progress.bookId &&
+            (p.profileId === progress.profileId || p.profileId === activeProfile.id)
+        );
+        const nextProgress = [...prev.progress];
+        if (idx >= 0) nextProgress[idx] = progress;
+        else nextProgress.push(progress);
+        return { ...prev, progress: nextProgress };
+      });
+    } catch {
+      // background flush fallback
+    }
   };
 
   const handleCreateCollection = async (
@@ -1234,7 +1256,12 @@ export default function App() {
         {selectedBook && (
           <BookDetailModal
             book={selectedBook}
-            progress={getBookProgress(snapshot.progress, selectedBook.id, activeProfile.id)}
+            progress={getBookProgress(
+              snapshot.progress,
+              selectedBook.id,
+              activeProfile.id,
+              authUser?.profileId
+            )}
             collections={snapshot.collections}
             currentUser={authUser}
             onClose={() => setSelectedBookId(null)}
@@ -1256,7 +1283,12 @@ export default function App() {
         {readingBook && (
           <WebReader
             book={readingBook}
-            progress={getBookProgress(snapshot.progress, readingBook.id, activeProfile.id)}
+            progress={getBookProgress(
+              snapshot.progress,
+              readingBook.id,
+              activeProfile.id,
+              authUser?.profileId
+            )}
             onSaveProgress={handleUpdateProgress}
             onExit={() => setReadingBookId(null)}
             lang={lang}

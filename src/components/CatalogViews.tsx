@@ -4,6 +4,7 @@ import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
 import type { Book, Collection, PublicUser, ReadingProgress, ShareScope } from '../types.ts';
 import { getBookProgress } from '../utils/format.ts';
+import { optimizeImageFile } from '../utils/imageOptimize.ts';
 import { BookCover } from './BookCover.tsx';
 import { ProtectedImage } from './ProtectedImage.tsx';
 
@@ -341,26 +342,44 @@ export function SeriesView({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
-                  {seriesBooks.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => onOpenBook(b)}
-                      className="group flex items-center gap-2.5 p-2 rounded-lg border border-[var(--t-border)] hover:border-[var(--t-border-hover)] text-left"
-                    >
-                      <div className="w-10 shrink-0">
-                        <BookCover book={b} compact />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-mono text-[var(--t-text-muted)]">
-                          {t.catalog.volume} {b.seriesIndex || '—'}
+                  {seriesBooks.map((b) => {
+                    const volPct = getBookProgress(progress, b.id, activeProfileId)?.percentage || 0;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => onOpenBook(b)}
+                        className="group flex items-center gap-2.5 p-2 rounded-lg border border-[var(--t-border)] hover:border-[var(--t-border-hover)] text-left"
+                      >
+                        <div className="w-10 shrink-0">
+                          <BookCover book={b} compact progressPct={volPct} />
                         </div>
-                        <div className="text-xs font-medium text-[var(--t-text)] truncate">
-                          {b.title}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1 text-[11px] font-mono text-[var(--t-text-muted)]">
+                            <span>{t.catalog.volume} {b.seriesIndex || '—'}</span>
+                            {volPct > 0 && (
+                              <span className={volPct >= 100 ? 'text-[var(--t-progress-done)] font-medium' : 'text-[var(--t-text)]'}>
+                                {volPct}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-medium text-[var(--t-text)] truncate">
+                            {b.title}
+                          </div>
+                          {volPct > 0 && (
+                            <div className="mt-1 h-1 w-full rounded-full bg-[var(--t-track)] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  volPct >= 100 ? 'bg-[var(--t-progress-done)]' : 'bg-[var(--t-accent)]'
+                                }`}
+                                style={{ width: `${Math.min(100, volPct)}%` }}
+                              />
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -451,44 +470,12 @@ interface CollectionsViewProps {
   lang: LanguageCode;
 }
 
-async function processCollectionImage(file: File): Promise<string> {
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read image'));
-    reader.readAsDataURL(file);
-  });
-
-  // Resize/re-encode oversized photos or non-standard image MIME types via canvas
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const maxDim = 1024;
-      let { naturalWidth: w, naturalHeight: h } = img;
-      if (!w || !h) {
-        resolve(rawDataUrl);
-        return;
-      }
-      if (w > maxDim || h > maxDim) {
-        const scale = maxDim / Math.max(w, h);
-        w = Math.round(w * scale);
-        h = Math.round(h * scale);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(rawDataUrl);
-        return;
-      }
-      ctx.drawImage(img, 0, 0, w, h);
-      const keepPng = file.type === 'image/png' || file.type === 'image/webp';
-      const encoded = canvas.toDataURL(keepPng ? 'image/png' : 'image/jpeg', 0.86);
-      resolve(encoded.startsWith('data:image/') ? encoded : rawDataUrl);
-    };
-    img.onerror = () => resolve(rawDataUrl);
-    img.src = rawDataUrl;
+function processCollectionImage(file: File): Promise<string> {
+  return optimizeImageFile(file, {
+    maxWidth: 960,
+    maxHeight: 540,
+    quality: 0.82,
+    preserveTransparency: true,
   });
 }
 
@@ -704,6 +691,7 @@ export function CollectionsView({
                     <ProtectedImage
                       src={col.coverUrl}
                       alt={col.name}
+                      loading="lazy"
                       onFinalError={() =>
                         setFailedCoverMap((prev) => ({
                           ...prev,
@@ -818,6 +806,7 @@ export function CollectionsView({
                       <ProtectedImage
                         src={col.coverUrl}
                         alt={col.name}
+                        loading="lazy"
                         onFinalError={() =>
                           setFailedCoverMap((prev) => ({
                             ...prev,

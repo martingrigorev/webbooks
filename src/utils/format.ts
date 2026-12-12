@@ -27,9 +27,21 @@ export function formatShortDate(iso?: string): string {
 export function getBookProgress(
   progressList: ReadingProgress[],
   bookId: string,
-  profileId: string
+  profileId?: string,
+  fallbackProfileId?: string
 ): ReadingProgress | undefined {
-  return progressList.find((p) => p.bookId === bookId && p.profileId === profileId);
+  if (!progressList || !bookId) return undefined;
+  if (profileId) {
+    const match = progressList.find((p) => p.bookId === bookId && p.profileId === profileId);
+    if (match) return match;
+  }
+  if (fallbackProfileId) {
+    const fallback = progressList.find(
+      (p) => p.bookId === bookId && p.profileId === fallbackProfileId
+    );
+    if (fallback) return fallback;
+  }
+  return progressList.find((p) => p.bookId === bookId);
 }
 
 export function cleanMetadataText(raw?: string): string {
