@@ -13,6 +13,15 @@ val appDisplayName = (project.findProperty("appDisplayName") as String?)
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
     ?: "WebBooks"
+val appVersionCode = (project.findProperty("appVersionCode") as String?)
+    ?.trim()
+    ?.toIntOrNull()
+    ?.coerceAtLeast(1)
+    ?: 1
+val appVersionName = (project.findProperty("appVersionName") as String?)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "1.0.0"
 
 android {
     namespace = "com.webbooks.app"
@@ -22,8 +31,8 @@ android {
         applicationId = "com.webbooks.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"${escapeBuildConfigString(defaultServerUrl)}\"")
         resValue("string", "app_name", appDisplayName)

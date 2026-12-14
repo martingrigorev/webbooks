@@ -1,4 +1,4 @@
-name: Build Android APK & Publish Release
+name: Build Android APK & Auto-Release
 
 on:
   push:
@@ -20,7 +20,7 @@ on:
         default: "WebBooks"
         type: string
       publish_release:
-        description: "Publish/update the 'latest' GitHub Release with WebBooks.apk"
+        description: "Automatically create a new versioned GitHub Release with WebBooks.apk"
         required: false
         default: true
         type: boolean
@@ -34,12 +34,39 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build Signed Android APK
+    name: Build Signed APK & Publish Release
+    if: ${{ github.actor != 'github-actions[bot]' }}
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve incremental release version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VNAME="${TAG#v}"
+            VCODE="${{ github.run_number }}"
+          else
+            BASE_VER=$(node -p "require('./package.json').version" 2>/dev/null || echo "1.0.0")
+            MAJOR_MINOR=$(echo "$BASE_VER" | awk -F. '{print $1"."$2}')
+            MAX_PATCH=$(git tag -l "v${MAJOR_MINOR}.*" | sed -E "s/^v${MAJOR_MINOR}\.([0-9]+).*/\1/" | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
+            NEXT_PATCH=$(( ${MAX_PATCH:-0} + 1 ))
+            if [ "${{ github.run_number }}" -gt "$NEXT_PATCH" ]; then
+              NEXT_PATCH=${{ github.run_number }}
+            fi
+            TAG="v${MAJOR_MINOR}.${NEXT_PATCH}"
+            VNAME="${MAJOR_MINOR}.${NEXT_PATCH}"
+            VCODE="$NEXT_PATCH"
+          fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $TAG (versionCode=$VCODE, versionName=$VNAME)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -102,10 +129,14 @@ jobs:
         env:
           SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL || '' }}
           APP_NAME: ${{ inputs.app_name || vars.APP_NAME || 'WebBooks' }}
+          APP_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
         run: |
           gradle assembleRelease --no-daemon \
             -PdefaultServerUrl="$SERVER_URL" \
-            -PappDisplayName="$APP_NAME"
+            -PappDisplayName="$APP_NAME" \
+            -PappVersionCode="$APP_VERSION_CODE" \
+            -PappVersionName="$APP_VERSION_NAME"
 
       - name: Stage APK and checksum
         env:
@@ -123,33 +154,26 @@ jobs:
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WebBooks-Android-APK
+          name: WebBooks-Android-APK-${{ steps.ver.outputs.release_tag }}
           path: dist-apk/*
           retention-days: 30
 
-      - name: Publish tagged GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish versioned GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name != 'workflow_dispatch' || inputs.publish_release != false }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          name: "WebBooks ${{ steps.ver.outputs.release_tag }}"
           generate_release_notes: true
           make_latest: true
-          files: dist-apk/*
-
-      - name: Publish rolling 'latest' GitHub Release
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.publish_release != false) }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          target_commitish: ${{ github.sha }}
-          name: "WebBooks Latest Build"
-          make_latest: true
           body: |
-            Automated signed Android APK build for **WebBooks** (`${{ github.sha }}`).
+            Automated signed Android APK build for **WebBooks ${{ steps.ver.outputs.release_tag }}** (`versionCode: ${{ steps.ver.outputs.version_code }}`).
 
             ### Quick Install (Android)
             1. Download **`${{ env.APK_FILE }}`** from the assets below.
             2. Open the downloaded file on your Android device and allow installation from your browser or file manager if prompted.
-            3. Launch **WebBooks** and enter the URL of your self-hosted server (HTTPS domain or local Wi-Fi address like `http://192.168.1.x:3026`).
+            3. Launch **WebBooks** and enter the URL of your self-hosted server (`https://...` or local Wi-Fi address like `http://192.168.1.x:3026`).
 
             **SHA-256:** `${{ env.APK_SHA256 }}`
           files: dist-apk/*

@@ -2,6 +2,15 @@
   "name": "webbooks",
   "private": true,
   "version": "1.0.0",
+  "description": "Self-hosted e-book library, built-in Web Reader, PWA, and native Android APK.",
+  "homepage": "https://github.com/martingrigorev/webbooks",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/martingrigorev/webbooks.git"
+  },
+  "bugs": {
+    "url": "https://github.com/martingrigorev/webbooks/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
