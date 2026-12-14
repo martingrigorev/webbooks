@@ -919,11 +919,16 @@ async function startServer() {
       return;
     }
 
+    const oldCoverFile =
+      existing.coverUrl?.startsWith('/api/files/') ? path.basename(existing.coverUrl) : null;
     let nextCoverUrl = body.coverUrl !== undefined ? body.coverUrl : existing.coverUrl;
     if (body.coverBase64) {
+      const mimeMatch = body.coverBase64.match(/^data:image\/(png|webp|gif|jpe?g);base64,/i);
+      const extRaw = mimeMatch?.[1]?.toLowerCase() || 'jpg';
+      const coverExt = extRaw === 'jpeg' ? 'jpg' : extRaw;
       const cleanBase64 = body.coverBase64.includes(',') ? body.coverBase64.split(',')[1] : body.coverBase64;
       const coverBuf = Buffer.from(cleanBase64, 'base64');
-      const coverFilename = saveUploadedFile(`${existing.id}-cover-${Date.now()}.jpg`, coverBuf);
+      const coverFilename = saveUploadedFile(`${existing.id}-cover-${Date.now()}.${coverExt}`, coverBuf);
       nextCoverUrl = `/api/files/${coverFilename}`;
     }
 
@@ -952,6 +957,9 @@ async function startServer() {
     };
 
     snapshot.books[index] = updated;
+    if (oldCoverFile && nextCoverUrl !== `/api/files/${oldCoverFile}`) {
+      deleteFileIfUnused(snapshot, oldCoverFile);
+    }
     saveSnapshot(snapshot);
     res.json({ book: updated });
   });
@@ -1222,7 +1230,80 @@ async function startServer() {
       }
     };
 
-    // 2. Web Cover Image Search (Bing Images — fast alternative book covers in all languages)
+    // 2a. Yandex Images Cover Search (fast Russian + international covers)
+    const fetchYandexCoverImages = async (queryTerm: string): Promise<ProviderResult> => {
+      try {
+        const coverQuery = `${queryTerm} ${hasCyrillic ? 'обложка книги' : 'book cover'}`;
+        const url = `https://yandex.ru/images/search?text=${encodeURIComponent(coverQuery)}`;
+        const resp = await fetch(url, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept-Language': hasCyrillic ? 'ru-RU,ru;q=0.9,en;q=0.8' : 'en-US,en;q=0.9,ru;q=0.7',
+          },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!resp.ok) return { ok: false, items: [] };
+        const rawHtml = await resp.text();
+        if (/SmartCaptcha|вы не робот/i.test(rawHtml) && !rawHtml.includes('avatars.mds.yandex.net')) {
+          return { ok: false, items: [] };
+        }
+        const decoded = rawHtml.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+        const items: SearchCandidate[] = [];
+        const seen = new Set<string>();
+
+        const pairRx =
+          /"image":"(\/\/avatars\.mds\.yandex\.net\/[^"]+)"[^}]*?"url":"\/images\/search\?[^"]*?img_url=([^"&]+)[^"]*"(?:[^}]*?"alt":"([^"]*)")?/g;
+        let m: RegExpExecArray | null;
+        while ((m = pairRx.exec(decoded)) !== null && items.length < 14) {
+          try {
+            const thumbRaw = `https:${m[1]}`;
+            const fullRaw = decodeURIComponent(m[2]).trim();
+            const fullUrl = fullRaw.startsWith('//') ? `https:${fullRaw}` : fullRaw;
+            if (!fullUrl || !isSafePublicCoverUrl(fullUrl) || /\.svg(\?|$)/i.test(fullUrl)) continue;
+            if (seen.has(fullUrl)) continue;
+            seen.add(fullUrl);
+            const altTitle = m[3] ? cleanSingleLineMetadata(m[3]) : '';
+            items.push({
+              key: `yandex:${items.length}:${Buffer.from(fullUrl).toString('base64url').slice(0, 14)}`,
+              title: altTitle || queryTerm,
+              author: '',
+              coverUrl: fullUrl,
+              thumbUrl: isSafePublicCoverUrl(thumbRaw) ? thumbRaw : fullUrl,
+              source: 'Yandex Images',
+              coverOnly: true,
+            });
+          } catch {
+            // Skip malformed Yandex item
+          }
+        }
+
+        // Fallback: collect avatars.mds.yandex.net thumbnails directly if img_url pairing changed
+        if (items.length === 0) {
+          const thumbOnlyRx = /"(\/\/avatars\.mds\.yandex\.net\/i\?id=[^"&]+(?:&n=\d+)?)"/g;
+          while ((m = thumbOnlyRx.exec(decoded)) !== null && items.length < 12) {
+            const thumbUrl = `https:${m[1]}`;
+            if (!isSafePublicCoverUrl(thumbUrl) || seen.has(thumbUrl)) continue;
+            seen.add(thumbUrl);
+            items.push({
+              key: `yandex-t:${items.length}:${Buffer.from(thumbUrl).toString('base64url').slice(0, 14)}`,
+              title: queryTerm,
+              author: '',
+              coverUrl: thumbUrl,
+              thumbUrl,
+              source: 'Yandex Images',
+              coverOnly: true,
+            });
+          }
+        }
+
+        return { ok: true, items };
+      } catch {
+        return { ok: false, items: [] };
+      }
+    };
+
+    // 2b. Web Cover Image Search (Bing Images — fast alternative book covers in all languages)
     const fetchWebCoverImages = async (queryTerm: string): Promise<ProviderResult> => {
       try {
         const coverQuery = `${queryTerm} ${hasCyrillic ? 'обложка книги' : 'book cover'}`;
@@ -1505,6 +1586,7 @@ async function startServer() {
 
     try {
       const searchTasks: Promise<ProviderResult>[] = [
+        fetchYandexCoverImages(cleanQ),
         fetchGoogleBooksFeed(cleanQ),
         fetchWebCoverImages(cleanQ),
         fetchOpenLibrary(cleanQ),
@@ -1517,7 +1599,8 @@ async function startServer() {
       const combined = settled.flatMap((s) => (s.status === 'fulfilled' ? s.value.items : []));
 
       const metaMerged: SearchCandidate[] = [];
-      const coverOnlyMerged: SearchCandidate[] = [];
+      const yandexCovers: SearchCandidate[] = [];
+      const otherCovers: SearchCandidate[] = [];
       const seenMetaSig = new Set<string>();
       const seenCoverUrl = new Set<string>();
 
@@ -1525,7 +1608,11 @@ async function startServer() {
         if (item.coverOnly) {
           if (!item.coverUrl || seenCoverUrl.has(item.coverUrl)) continue;
           seenCoverUrl.add(item.coverUrl);
-          coverOnlyMerged.push(item);
+          if (item.source === 'Yandex Images') {
+            yandexCovers.push(item);
+          } else {
+            otherCovers.push(item);
+          }
           continue;
         }
         if (!item.title) continue;
@@ -1545,7 +1632,11 @@ async function startServer() {
         return scoreB - scoreA;
       });
 
-      const selected = [...metaMerged.slice(0, 12), ...coverOnlyMerged.slice(0, 10)];
+      const selected = [
+        ...metaMerged.slice(0, 12),
+        ...yandexCovers.slice(0, 12),
+        ...otherCovers.slice(0, 10),
+      ];
 
       const withThumbs = await Promise.all(
         selected.map(async ({ thumbUrl, ...item }) => {
@@ -1564,6 +1655,22 @@ async function startServer() {
     } catch {
       res.json({ results: [], offline: true });
     }
+  });
+
+  app.post('/api/metadata/fetch-cover-data', requireAuth, async (req, res) => {
+    const { url, fallbackBase64 } = req.body as { url?: string; fallbackBase64?: string };
+    if (url) {
+      const fetched = await fetchCoverAsDataUri(url, 8000);
+      if (fetched) {
+        res.json({ dataUrl: fetched });
+        return;
+      }
+    }
+    if (fallbackBase64 && fallbackBase64.startsWith('data:image/')) {
+      res.json({ dataUrl: fallbackBase64 });
+      return;
+    }
+    res.status(400).json({ error: 'Could not load remote cover for editing' });
   });
 
   app.post('/api/books/:id/import-cover-url', requireAuth, async (req, res) => {
@@ -1618,11 +1725,126 @@ async function startServer() {
       return;
     }
 
+    const oldCoverFile =
+      snapshot.books[index].coverUrl?.startsWith('/api/files/')
+        ? path.basename(snapshot.books[index].coverUrl)
+        : null;
     const saved = saveUploadedFile(`${snapshot.books[index].id}-cover-${Date.now()}.jpg`, buf);
     snapshot.books[index].coverUrl = `/api/files/${saved}`;
     snapshot.books[index].updatedAt = new Date().toISOString();
+    if (oldCoverFile && oldCoverFile !== saved) {
+      deleteFileIfUnused(snapshot, oldCoverFile);
+    }
     saveSnapshot(snapshot);
     res.json({ book: snapshot.books[index] });
+  });
+
+  app.post('/api/books/:id/extract-cover', requireAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
+    const snapshot = getSnapshot();
+    const index = snapshot.books.findIndex((b) => b.id === req.params.id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Book not found' });
+      return;
+    }
+    const book = snapshot.books[index];
+    if (!canUserManageBook(authUser, book, snapshot)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+
+    const binaryId = book.binaryBookId || book.id;
+    const candidates = Array.from(
+      new Set(
+        [
+          book.storedFileExt ? `${binaryId}.${book.storedFileExt}` : '',
+          `${binaryId}.epub`,
+          `${binaryId}.fb2.zip`,
+          `${binaryId}.fb2`,
+          `${binaryId}.mobi`,
+          `${binaryId}.prc`,
+          `${binaryId}.azw`,
+        ].filter(Boolean)
+      )
+    );
+
+    let matchedFilename = '';
+    let binaryBuf: Buffer | null = null;
+    for (const candidate of candidates) {
+      const read = readUploadedFile(candidate);
+      if (read && read.length > 0) {
+        matchedFilename = candidate;
+        binaryBuf = read;
+        break;
+      }
+    }
+
+    if (!binaryBuf || !matchedFilename) {
+      res.status(404).json({ error: 'Book file binary is not stored on server' });
+      return;
+    }
+
+    try {
+      let coverBuffer: Buffer | undefined;
+      let coverExt: string | undefined;
+      const lower = matchedFilename.toLowerCase();
+
+      if (lower.endsWith('.epub')) {
+        const parsed = await parseEpubBuffer(binaryBuf, matchedFilename);
+        coverBuffer = parsed.coverBuffer;
+        coverExt = parsed.coverExt;
+      } else if (lower.endsWith('.fb2') || lower.endsWith('.fb2.zip')) {
+        const parsed = await parseFb2Buffer(binaryBuf, matchedFilename);
+        coverBuffer = parsed.coverBuffer;
+        coverExt = parsed.coverExt;
+      } else if (/\.(mobi|prc|azw)$/i.test(lower)) {
+        const parsed = parseMobiBuffer(binaryBuf, matchedFilename);
+        coverBuffer = parsed.coverBuffer;
+        coverExt = parsed.coverExt;
+      }
+
+      if (!coverBuffer || coverBuffer.length < 64) {
+        res.status(404).json({ error: 'No cover image found inside book file' });
+        return;
+      }
+
+      let safeExt = coverExt === 'jpeg' ? 'jpg' : coverExt || 'jpg';
+      if (
+        coverBuffer.length >= 4 &&
+        coverBuffer[0] === 0x89 &&
+        coverBuffer[1] === 0x50 &&
+        coverBuffer[2] === 0x4e &&
+        coverBuffer[3] === 0x47
+      ) {
+        safeExt = 'png';
+      } else if (
+        coverBuffer.length >= 12 &&
+        coverBuffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        coverBuffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      ) {
+        safeExt = 'webp';
+      } else if (coverBuffer.length >= 3 && coverBuffer.subarray(0, 3).toString('ascii') === 'GIF') {
+        safeExt = 'gif';
+      } else if (!['png', 'webp', 'gif', 'jpg'].includes(safeExt)) {
+        safeExt = 'jpg';
+      }
+
+      const oldCoverFile =
+        book.coverUrl?.startsWith('/api/files/') ? path.basename(book.coverUrl) : null;
+      const saved = saveUploadedFile(`${book.id}-cover-${Date.now()}.${safeExt}`, coverBuffer);
+      snapshot.books[index] = {
+        ...book,
+        coverUrl: `/api/files/${saved}`,
+        updatedAt: new Date().toISOString(),
+      };
+      if (oldCoverFile && oldCoverFile !== saved) {
+        deleteFileIfUnused(snapshot, oldCoverFile);
+      }
+      saveSnapshot(snapshot);
+      res.json({ book: snapshot.books[index] });
+    } catch {
+      res.status(500).json({ error: 'Failed to extract cover from book file' });
+    }
   });
 
   // =========================================================================

@@ -963,6 +963,23 @@ export default function App() {
     );
   };
 
+  const handleExtractBookCover = async (bookId: string): Promise<Book | null> => {
+    const res = await fetch(`/api/books/${bookId}/extract-cover`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders(),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error || 'NO_EMBEDDED_COVER');
+    }
+    const { book } = (await res.json()) as { book: Book };
+    setSnapshot((prev) =>
+      prev ? { ...prev, books: prev.books.map((b) => (b.id === bookId ? book : b)) } : prev
+    );
+    return book;
+  };
+
   const handleDeleteBook = async (bookId: string) => {
     const res = await fetch(`/api/books/${bookId}`, {
       method: 'DELETE',
@@ -1642,6 +1659,7 @@ export default function App() {
               }}
               onSaveMetadata={handleSaveMetadata}
               onImportCoverUrl={handleImportCoverUrl}
+              onExtractCoverFromBook={handleExtractBookCover}
               onUpdateProgress={(bookId, percentage, status) =>
                 handleUpdateProgress({ bookId, percentage, status })
               }

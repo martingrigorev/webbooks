@@ -106,6 +106,14 @@ export async function parseFb2Buffer(buffer: Buffer, filename: string): Promise<
   // Extract cover image from <coverpage><image ... href="#id"/> -> <binary id="id">
   let coverBuffer: Buffer | undefined;
   let coverExt: string | undefined;
+  const detectImageExt = (buf: Buffer, headerHint = ''): string => {
+    if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+    if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+    if (buf.length >= 3 && buf.subarray(0, 3).toString('ascii') === 'GIF') return 'gif';
+    if (/png/i.test(headerHint)) return 'png';
+    if (/webp/i.test(headerHint)) return 'webp';
+    return 'jpg';
+  };
   const coverRefMatch = titleInfo.match(/<coverpage>[\s\S]*?href=["']#([^"']+)["'][\s\S]*?<\/coverpage>/i);
   if (coverRefMatch) {
     const coverId = coverRefMatch[1];
@@ -116,8 +124,24 @@ export async function parseFb2Buffer(buffer: Buffer, filename: string): Promise<
     const binMatch = xml.match(binRegex);
     if (binMatch?.[1]) {
       const b64 = binMatch[1].replace(/\s+/g, '');
-      coverBuffer = Buffer.from(b64, 'base64');
-      coverExt = /png/i.test(binMatch[0]) ? 'png' : 'jpg';
+      const decoded = Buffer.from(b64, 'base64');
+      if (decoded.length > 64) {
+        coverBuffer = decoded;
+        coverExt = detectImageExt(decoded, binMatch[0]);
+      }
+    }
+  }
+  if (!coverBuffer) {
+    const fallbackBinMatch =
+      xml.match(/<binary[^>]*id=["'][^"']*cover[^"']*["'][^>]*>([\s\S]*?)<\/binary>/i) ||
+      xml.match(/<binary[^>]*content-type=["']image\/(?:jpeg|jpg|png|webp|gif)["'][^>]*>([\s\S]*?)<\/binary>/i);
+    if (fallbackBinMatch?.[1]) {
+      const b64 = fallbackBinMatch[1].replace(/\s+/g, '');
+      const decoded = Buffer.from(b64, 'base64');
+      if (decoded.length > 64) {
+        coverBuffer = decoded;
+        coverExt = detectImageExt(decoded, fallbackBinMatch[0]);
+      }
     }
   }
 
@@ -287,6 +311,7 @@ export function parseMobiBuffer(buffer: Buffer, filename: string): ParsedEbookRe
               const exthCount = rec0.readUInt32BE(exthStart + 8);
               let pos = exthStart + 12;
               let coverOffset = -1;
+              let thumbOffset = -1;
               for (let e = 0; e < exthCount && pos + 8 <= rec0.length; e += 1) {
                 const recType = rec0.readUInt32BE(pos);
                 const recLen = rec0.readUInt32BE(pos + 4);
@@ -299,19 +324,23 @@ export function parseMobiBuffer(buffer: Buffer, filename: string): ParsedEbookRe
                 else if (recType === 105) tags.push(cleanSingleLineMetadata(valBuf.toString('utf-8')));
                 else if (recType === 503) title = cleanSingleLineMetadata(valBuf.toString('utf-8')) || title;
                 else if (recType === 201 && valBuf.length >= 4) coverOffset = valBuf.readUInt32BE(0);
+                else if (recType === 202 && valBuf.length >= 4) thumbOffset = valBuf.readUInt32BE(0);
                 pos += recLen;
               }
 
-              if (coverOffset >= 0 && firstImageIndex > 0) {
-                const imgRecIdx = firstImageIndex + coverOffset;
+              const chosenOffset = coverOffset >= 0 ? coverOffset : thumbOffset >= 0 ? thumbOffset : 0;
+              if (firstImageIndex > 0) {
+                const imgRecIdx = firstImageIndex + chosenOffset;
                 if (imgRecIdx < recordOffsets.length) {
                   const imgStart = recordOffsets[imgRecIdx];
                   const imgEnd =
                     imgRecIdx + 1 < recordOffsets.length ? recordOffsets[imgRecIdx + 1] : buffer.length;
                   const imgBuf = buffer.subarray(imgStart, imgEnd);
-                  if (imgBuf.length > 64) {
+                  const isPng = imgBuf.length >= 4 && imgBuf[0] === 0x89 && imgBuf[1] === 0x50;
+                  const isJpg = imgBuf.length >= 3 && imgBuf[0] === 0xff && imgBuf[1] === 0xd8;
+                  if (imgBuf.length > 256 && (coverOffset >= 0 || thumbOffset >= 0 || isPng || isJpg)) {
                     coverBuffer = imgBuf;
-                    coverExt = imgBuf[0] === 0x89 && imgBuf[1] === 0x50 ? 'png' : 'jpg';
+                    coverExt = isPng ? 'png' : 'jpg';
                   }
                 }
               }

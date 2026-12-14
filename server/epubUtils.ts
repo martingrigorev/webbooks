@@ -183,11 +183,48 @@ export async function parseEpubBuffer(buffer: Buffer, filename: string): Promise
     if (coverMetaId && manifestMap.has(coverMetaId)) {
       coverHref = manifestMap.get(coverMetaId)!.href;
     }
-    if (!coverHref) {
+    if (!coverHref && coverMetaId) {
       for (const [, item] of manifestMap) {
-        if (item.properties.includes('cover-image') || (item.mediaType.startsWith('image/') && /cover/i.test(item.href))) {
+        if (item.mediaType.startsWith('image/') && item.href.toLowerCase().endsWith(coverMetaId.toLowerCase())) {
           coverHref = item.href;
           break;
+        }
+      }
+    }
+    if (!coverHref) {
+      for (const [id, item] of manifestMap) {
+        if (
+          item.properties.includes('cover-image') ||
+          (item.mediaType.startsWith('image/') && (/cover/i.test(item.href) || /cover/i.test(id)))
+        ) {
+          coverHref = item.href;
+          break;
+        }
+      }
+    }
+    if (!coverHref) {
+      const guideCoverHref =
+        opfXml.match(/<reference[^>]+type=["']cover["'][^>]+href=["']([^"']+)["']/i)?.[1] ||
+        opfXml.match(/<reference[^>]+href=["']([^"']+)["'][^>]+type=["']cover["']/i)?.[1];
+      if (guideCoverHref) {
+        const resolvedPage = resolveZipPath(opfDir, guideCoverHref);
+        const pageFile = zip.file(resolvedPage);
+        if (pageFile) {
+          const pageHtml = await pageFile.async('string');
+          const imgMatch =
+            pageHtml.match(/<img[^>]+src=["']([^"']+)["']/i) ||
+            pageHtml.match(/<image[^>]+(?:xlink:)?href=["']([^"']+)["']/i);
+          if (imgMatch?.[1]) {
+            const pageDir = resolvedPage.includes('/')
+              ? resolvedPage.slice(0, resolvedPage.lastIndexOf('/'))
+              : '';
+            const resolvedImg = resolveZipPath(pageDir, imgMatch[1]);
+            if (zip.file(resolvedImg)) {
+              coverBuffer = await zip.file(resolvedImg)!.async('nodebuffer');
+              const extMatch = resolvedImg.match(/\.([a-z0-9]+)$/i);
+              coverExt = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+            }
+          }
         }
       }
     }
@@ -197,6 +234,16 @@ export async function parseEpubBuffer(buffer: Buffer, filename: string): Promise
       if (coverFile) {
         coverBuffer = await coverFile.async('nodebuffer');
         const extMatch = resolvedCover.match(/\.([a-z0-9]+)$/i);
+        coverExt = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+      }
+    }
+    if (!coverBuffer) {
+      const zipCoverEntry = Object.keys(zip.files).find(
+        (k) => !zip.files[k].dir && /(?:^|\/)cover\.(jpe?g|png|webp|gif)$/i.test(k)
+      );
+      if (zipCoverEntry && zip.file(zipCoverEntry)) {
+        coverBuffer = await zip.file(zipCoverEntry)!.async('nodebuffer');
+        const extMatch = zipCoverEntry.match(/\.([a-z0-9]+)$/i);
         coverExt = extMatch ? extMatch[1].toLowerCase() : 'jpg';
       }
     }

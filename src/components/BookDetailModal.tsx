@@ -1,7 +1,9 @@
 import {
   BookOpen,
   Check,
+  Crop,
   Download,
+  FileImage,
   Globe,
   ImagePlus,
   Search,
@@ -24,6 +26,7 @@ import { getClientAuthToken } from '../utils/authToken.ts';
 import { cleanMetadataText, formatBytes, formatDuration, formatShortDate } from '../utils/format.ts';
 import { optimizeImageFile } from '../utils/imageOptimize.ts';
 import { BookCover } from './BookCover.tsx';
+import { CoverCropModal } from './CoverCropModal.tsx';
 
 interface BookDetailModalProps {
   book: Book;
@@ -34,6 +37,7 @@ interface BookDetailModalProps {
   onReadNow: (book: Book) => void;
   onSaveMetadata: (bookId: string, updates: Partial<Book> & { coverBase64?: string }) => Promise<void>;
   onImportCoverUrl: (bookId: string, url: string, fallbackBase64?: string) => Promise<void>;
+  onExtractCoverFromBook?: (bookId: string) => Promise<Book | null>;
   onUpdateProgress: (bookId: string, percentage: number, status?: ReadingStatus) => Promise<void>;
   onDeleteBook: (bookId: string) => Promise<void>;
   onShareBook?: (bookId: string) => Promise<string | null>;
@@ -49,6 +53,7 @@ export function BookDetailModal({
   onReadNow,
   onSaveMetadata,
   onImportCoverUrl,
+  onExtractCoverFromBook,
   onUpdateProgress,
   onDeleteBook,
   onShareBook,
@@ -93,23 +98,136 @@ export function BookDetailModal({
     url?: string;
     fallbackBase64?: string;
   } | null>(null);
+  const [cropModalState, setCropModalState] = useState<{
+    src: string;
+    allowSkipFull: boolean;
+  } | null>(null);
+  const [preparingCrop, setPreparingCrop] = useState(false);
+  const [extractingFromBook, setExtractingFromBook] = useState(false);
+  const [cropError, setCropError] = useState('');
 
   const pct = progress?.percentage || 0;
 
   const handleCoverFile = async (file?: File) => {
     if (!file) return;
+    setCropError('');
     try {
       const optimized = await optimizeImageFile(file, {
-        maxWidth: 600,
-        maxHeight: 960,
-        quality: 0.84,
+        maxWidth: 1200,
+        maxHeight: 1800,
+        quality: 0.92,
       });
       if (!optimized) return;
       setCoverBase64(optimized);
       setPreviewCoverUrl(optimized);
       setPendingRemoteCover(null);
+      setCropModalState({ src: optimized, allowSkipFull: true });
     } catch {
-      // Ignore unreadable image file
+      setCropError(t.bookModal.cropError);
+    }
+  };
+
+  const blobToDataUrl = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Failed to read image'));
+      };
+      reader.onerror = () => reject(new Error('Failed to read image'));
+      reader.readAsDataURL(blob);
+    });
+
+  const handleOpenCropCurrentCover = async () => {
+    const targetSrc = coverBase64 || previewCoverUrl || book.coverUrl;
+    if (!targetSrc) return;
+    setCropError('');
+
+    if (coverBase64) {
+      setCropModalState({ src: coverBase64, allowSkipFull: false });
+      return;
+    }
+
+    if (targetSrc.startsWith('data:image/') && !pendingRemoteCover?.url) {
+      setCropModalState({ src: targetSrc, allowSkipFull: false });
+      return;
+    }
+
+    setPreparingCrop(true);
+    try {
+      const headers: Record<string, string> = { 'X-Requested-With': 'BooksApp' };
+      const token = getClientAuthToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      if (targetSrc.startsWith('/')) {
+        const res = await fetch(targetSrc, { credentials: 'include', headers });
+        if (!res.ok) throw new Error('Failed to load cover');
+        const blob = await res.blob();
+        const dataUrl = await blobToDataUrl(blob);
+        setCropModalState({ src: dataUrl, allowSkipFull: false });
+        return;
+      }
+
+      const res = await fetch('/api/metadata/fetch-cover-data', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          url: pendingRemoteCover?.url || targetSrc,
+          fallbackBase64:
+            pendingRemoteCover?.fallbackBase64 ||
+            (targetSrc.startsWith('data:image/') ? targetSrc : undefined),
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to fetch remote cover');
+      const data = (await res.json()) as { dataUrl?: string };
+      if (!data.dataUrl) throw new Error('No image data');
+      setCropModalState({ src: data.dataUrl, allowSkipFull: false });
+    } catch {
+      setCropError(t.bookModal.cropError);
+    } finally {
+      setPreparingCrop(false);
+    }
+  };
+
+  const handleConfirmCroppedCover = async (croppedDataUrl: string) => {
+    await onSaveMetadata(book.id, { coverBase64: croppedDataUrl });
+    setPreviewCoverUrl(croppedDataUrl);
+    setCoverBase64(undefined);
+    setPendingRemoteCover(null);
+    setCropModalState(null);
+  };
+
+  const handleUseFullUploadedCover = async () => {
+    if (!cropModalState?.src) return;
+    await onSaveMetadata(book.id, { coverBase64: cropModalState.src });
+    setPreviewCoverUrl(cropModalState.src);
+    setCoverBase64(undefined);
+    setPendingRemoteCover(null);
+    setCropModalState(null);
+  };
+
+  const handleExtractFromBook = async () => {
+    if (!onExtractCoverFromBook) return;
+    setCropError('');
+    setExtractingFromBook(true);
+    try {
+      const updated = await onExtractCoverFromBook(book.id);
+      if (updated?.coverUrl) {
+        setPreviewCoverUrl(updated.coverUrl);
+        setCoverBase64(undefined);
+        setPendingRemoteCover(null);
+        setAppliedKey(null);
+      } else {
+        setCropError(t.bookModal.extractCoverNotFound);
+      }
+    } catch {
+      setCropError(t.bookModal.extractCoverNotFound);
+    } finally {
+      setExtractingFromBook(false);
     }
   };
 
@@ -582,30 +700,96 @@ export function BookDetailModal({
 
                 {onlineResults.length > 0 && (() => {
                   const seenCoverKeys = new Set<string>();
-                  const coverOptions = onlineResults.filter((res) => {
+                  const yandexCovers: InternetMetadataResult[] = [];
+                  const coverOptions: InternetMetadataResult[] = [];
+                  for (const res of onlineResults) {
                     const img = res.previewDataUrl || res.coverUrl;
-                    if (!img) return false;
+                    if (!img) continue;
                     const sig = res.coverUrl || img;
-                    if (seenCoverKeys.has(sig)) return false;
+                    if (seenCoverKeys.has(sig)) continue;
                     seenCoverKeys.add(sig);
-                    return true;
-                  });
+                    if (res.source === 'Yandex Images') {
+                      yandexCovers.push(res);
+                    } else {
+                      coverOptions.push(res);
+                    }
+                  }
                   const metaOptions = onlineResults.filter((res) => !res.coverOnly);
+                  const yandexSearchUrl = `https://yandex.ru/images/search?text=${encodeURIComponent(
+                    `${onlineQuery.trim()} обложка книги`
+                  )}`;
+                  const googleSearchUrl = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+                    `${onlineQuery.trim()} book cover`
+                  )}`;
 
                   return (
                     <div className="space-y-3 pt-1">
-                      {coverOptions.length > 0 && (
+                      {yandexCovers.length > 0 && (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs text-[var(--t-text-muted)] font-medium">
-                            <span>{t.bookModal.altCovers}</span>
+                            <span>{t.bookModal.yandexImages}</span>
                             <a
-                              href={`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${onlineQuery.trim()} book cover`)}`}
+                              href={yandexSearchUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-[11px] underline hover:text-[var(--t-text)]"
                             >
-                              {t.bookModal.googleImages} ↗
+                              {t.bookModal.yandexImages} ↗
                             </a>
+                          </div>
+                          <div className="flex gap-2 overflow-x-auto pb-1">
+                            {yandexCovers.map((res) => {
+                              const isCoverApplied = appliedKey === `cover:${res.key}`;
+                              const thumbSrc = res.previewDataUrl || res.coverUrl;
+                              return (
+                                <button
+                                  key={`ya:${res.key}`}
+                                  type="button"
+                                  onClick={() => handleApplyCoverOnly(res)}
+                                  title={`${res.source || ''} · ${res.title}`}
+                                  className={`relative w-14 aspect-[5/8] rounded-md overflow-hidden shrink-0 border transition-transform hover:scale-105 bg-[var(--t-surface)] ${
+                                    isCoverApplied
+                                      ? 'ring-2 ring-[var(--t-accent)] border-[var(--t-accent)]'
+                                      : 'border-[var(--t-border)]'
+                                  }`}
+                                >
+                                  <img
+                                    src={thumbSrc}
+                                    alt={res.title}
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-fill"
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {coverOptions.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs text-[var(--t-text-muted)] font-medium">
+                            <span>{t.bookModal.altCovers}</span>
+                            <div className="flex items-center gap-3">
+                              {yandexCovers.length === 0 && (
+                                <a
+                                  href={yandexSearchUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] underline hover:text-[var(--t-text)]"
+                                >
+                                  {t.bookModal.yandexImages} ↗
+                                </a>
+                              )}
+                              <a
+                                href={googleSearchUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] underline hover:text-[var(--t-text)]"
+                              >
+                                {t.bookModal.googleImages} ↗
+                              </a>
+                            </div>
                           </div>
                           <div className="flex gap-2 overflow-x-auto pb-1">
                             {coverOptions.map((res) => {
@@ -732,7 +916,7 @@ export function BookDetailModal({
               </div>
 
               <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-6">
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="w-36 sm:w-full mx-auto">
                     <BookCover book={{ ...book, title, author, coverUrl: previewCoverUrl }} />
                   </div>
@@ -743,9 +927,42 @@ export function BookDetailModal({
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={(e) => handleCoverFile(e.target.files?.[0])}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.currentTarget.value = '';
+                        void handleCoverFile(f);
+                      }}
                     />
                   </label>
+                  {(previewCoverUrl || book.coverUrl) && (
+                    <button
+                      type="button"
+                      disabled={preparingCrop || extractingFromBook}
+                      onClick={() => void handleOpenCropCurrentCover()}
+                      className="w-full h-9 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-alt)] hover:bg-[var(--t-hover-strong)] text-xs font-medium text-[var(--t-text)] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Crop className="h-3.5 w-3.5" />
+                      {preparingCrop ? t.bookModal.loadingCoverForCrop : t.bookModal.cropCover}
+                    </button>
+                  )}
+                  {onExtractCoverFromBook && (
+                    <button
+                      type="button"
+                      disabled={extractingFromBook || preparingCrop}
+                      onClick={() => void handleExtractFromBook()}
+                      className="w-full h-9 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface-alt)] hover:bg-[var(--t-hover-strong)] text-xs font-medium text-[var(--t-text)] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <FileImage className="h-3.5 w-3.5" />
+                      {extractingFromBook
+                        ? t.bookModal.extractingFromBook
+                        : t.bookModal.extractFromBook}
+                    </button>
+                  )}
+                  {cropError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400 leading-snug">
+                      {cropError}
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -885,6 +1102,17 @@ export function BookDetailModal({
           )}
         </div>
       </div>
+
+      {cropModalState && (
+        <CoverCropModal
+          imageSrc={cropModalState.src}
+          allowSkipFull={cropModalState.allowSkipFull}
+          onConfirm={handleConfirmCroppedCover}
+          onUseFull={cropModalState.allowSkipFull ? handleUseFullUploadedCover : undefined}
+          onCancel={() => setCropModalState(null)}
+          lang={lang}
+        />
+      )}
     </div>
   );
 }
