@@ -1,0 +1,11 @@
+name: Feature Request / Предложение
+description: Suggest a new feature or improvement for WebBooks
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature idea / Идея функции
+      description: Describe what you would like to add or improve and how it helps your reading workflow.
+    validations:
+      required: true

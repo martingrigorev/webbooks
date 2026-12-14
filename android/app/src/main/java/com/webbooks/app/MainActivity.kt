@@ -6,10 +6,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.KeyEvent
@@ -40,6 +44,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -54,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var rootContainer: FrameLayout
+    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var webView: WebView
     private lateinit var loadingProgress: ProgressBar
     private lateinit var setupContainer: ScrollView
@@ -66,6 +72,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var retryButton: Button
     private lateinit var changeServerButton: Button
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stopSpinnerRunnable = Runnable { swipeRefresh.isRefreshing = false }
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var isActivityResumed = false
+    private var hasLoadedPage = false
+    private var pullRefreshAllowedFromWeb = true
     private var activeServerUrl: String? = null
     private var activeHost: String? = null
     private var hasMainFrameError = false
@@ -100,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         rootContainer = findViewById(R.id.rootContainer)
+        swipeRefresh = findViewById(R.id.swipeRefresh)
         webView = findViewById(R.id.webView)
         loadingProgress = findViewById(R.id.loadingProgress)
         setupContainer = findViewById(R.id.setupContainer)
@@ -118,9 +131,11 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
+        configureSwipeRefresh()
         configureWebView()
         bindUiListeners()
         registerBackHandler()
+        registerNetworkSyncObserver()
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         var savedUrl = prefs.getString(KEY_SERVER_URL, null)?.trim().orEmpty()
@@ -151,9 +166,74 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        isActivityResumed = true
+        webView.onResume()
+        if (hasLoadedPage && swipeRefresh.visibility == View.VISIBLE && !hasMainFrameError) {
+            triggerWebSync(force = true, silent = true, reloadIfMissing = false)
+        }
+    }
+
     override fun onPause() {
-        super.onPause()
+        isActivityResumed = false
+        webView.onPause()
         CookieManager.getInstance().flush()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(stopSpinnerRunnable)
+        networkCallback?.let { cb ->
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {
+            }
+        }
+        networkCallback = null
+        super.onDestroy()
+    }
+
+    private fun configureSwipeRefresh() {
+        swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            !pullRefreshAllowedFromWeb || webView.scrollY > 0
+        }
+        swipeRefresh.setOnRefreshListener {
+            triggerWebSync(force = true, silent = false, reloadIfMissing = true)
+        }
+    }
+
+    private fun registerNetworkSyncObserver() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post {
+                        if (isActivityResumed && hasLoadedPage && swipeRefresh.visibility == View.VISIBLE && !hasMainFrameError) {
+                            triggerWebSync(force = true, silent = true, reloadIfMissing = false)
+                        }
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun triggerWebSync(force: Boolean, silent: Boolean, reloadIfMissing: Boolean) {
+        if (reloadIfMissing) {
+            mainHandler.removeCallbacks(stopSpinnerRunnable)
+            mainHandler.postDelayed(stopSpinnerRunnable, 6000L)
+        }
+        val js = "(function(){ if (window.__wbTriggerSync) { window.__wbTriggerSync($force, $silent); return 'synced'; } return 'missing'; })()"
+        webView.evaluateJavascript(js) { result ->
+            if (reloadIfMissing && (result == "\"missing\"" || result == "null" || result.isNullOrBlank())) {
+                hasMainFrameError = false
+                webView.reload()
+            }
+        }
     }
 
     private fun registerBackHandler() {
@@ -163,7 +243,7 @@ class MainActivity : AppCompatActivity() {
                     showWebView()
                     return
                 }
-                if (webView.visibility == View.VISIBLE && webView.canGoBack()) {
+                if (swipeRefresh.visibility == View.VISIBLE && webView.canGoBack()) {
                     webView.goBack()
                     return
                 }
@@ -227,7 +307,8 @@ class MainActivity : AppCompatActivity() {
         serverUrlInput.setText(prefill)
         serverUrlInput.setSelection(prefill.length)
         cancelSetupButton.visibility = if (allowCancel) View.VISIBLE else View.GONE
-        webView.visibility = View.GONE
+        swipeRefresh.isRefreshing = false
+        swipeRefresh.visibility = View.GONE
         errorContainer.visibility = View.GONE
         loadingProgress.visibility = View.GONE
         setupContainer.visibility = View.VISIBLE
@@ -236,12 +317,14 @@ class MainActivity : AppCompatActivity() {
     private fun showWebView() {
         setupContainer.visibility = View.GONE
         errorContainer.visibility = View.GONE
-        webView.visibility = View.VISIBLE
+        swipeRefresh.visibility = View.VISIBLE
+        swipeRefresh.isEnabled = pullRefreshAllowedFromWeb
     }
 
     private fun showError(detail: String?) {
         setupContainer.visibility = View.GONE
-        webView.visibility = View.GONE
+        swipeRefresh.isRefreshing = false
+        swipeRefresh.visibility = View.GONE
         loadingProgress.visibility = View.GONE
         errorMessage.text = if (!detail.isNullOrBlank()) {
             "${getString(R.string.error_desc)}\n($detail)"
@@ -280,6 +363,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.addJavascriptInterface(BlobDownloadBridge(), "WebBooksDownloadBridge")
         webView.addJavascriptInterface(ThemeBridge(), "WebBooksThemeBridge")
+        webView.addJavascriptInterface(SyncBridge(), "WebBooksSyncBridge")
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -342,7 +426,10 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
+                mainHandler.removeCallbacks(stopSpinnerRunnable)
+                swipeRefresh.isRefreshing = false
                 if (!hasMainFrameError) {
+                    hasLoadedPage = true
                     injectHelpers()
                 }
             }
@@ -508,6 +595,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    inner class SyncBridge {
+        @JavascriptInterface
+        fun setPullRefreshAllowed(allowed: Boolean) {
+            runOnUiThread {
+                pullRefreshAllowedFromWeb = allowed
+                swipeRefresh.isEnabled = allowed && swipeRefresh.visibility == View.VISIBLE
+            }
+        }
+
+        @JavascriptInterface
+        fun onSyncFinished() {
+            runOnUiThread {
+                mainHandler.removeCallbacks(stopSpinnerRunnable)
+                swipeRefresh.isRefreshing = false
+            }
+        }
+    }
+
     inner class ThemeBridge {
         @JavascriptInterface
         fun onThemeColor(colorStr: String) {
@@ -516,6 +621,10 @@ class MainActivity : AppCompatActivity() {
                     val parsed = Color.parseColor(colorStr.trim())
                     val isLight = ColorUtils.calculateLuminance(parsed) > 0.5
                     rootContainer.setBackgroundColor(parsed)
+                    swipeRefresh.setProgressBackgroundColorSchemeColor(parsed)
+                    swipeRefresh.setColorSchemeColors(
+                        if (isLight) Color.parseColor("#171717") else Color.parseColor("#F5F5F5")
+                    )
                     @Suppress("DEPRECATION")
                     window.statusBarColor = parsed
                     @Suppress("DEPRECATION")

@@ -595,6 +595,9 @@ async function startServer() {
   // =========================================================================
   app.get('/api/snapshot', requireAuth, (req, res) => {
     const authUser = (req as express.Request & { authUser?: UserAccount }).authUser!;
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
     res.json(sanitizePublicSnapshot(authUser));
   });
 

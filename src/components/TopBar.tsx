@@ -1,4 +1,4 @@
-import { Coffee, Leaf, MonitorSmartphone, MoonStar, Snowflake, Terminal, X } from 'lucide-react';
+import { Coffee, Leaf, MonitorSmartphone, MoonStar, RefreshCw, Snowflake, Terminal, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { LanguageCode } from '../i18n.ts';
 import { translations } from '../i18n.ts';
@@ -12,6 +12,8 @@ interface TopBarProps {
   onOpenUpload: () => void;
   appTheme: AppTheme;
   onToggleTheme: () => void;
+  onRefresh: () => void;
+  isRefreshing?: boolean;
   onOpenMobileNav: () => void;
   desktopPinned: boolean;
   onOpenDesktopSlide: () => void;
@@ -25,6 +27,8 @@ export function TopBar({
   onOpenUpload,
   appTheme,
   onToggleTheme,
+  onRefresh,
+  isRefreshing = false,
   onOpenMobileNav,
   desktopPinned,
   onOpenDesktopSlide,
@@ -125,6 +129,17 @@ export function TopBar({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isRefreshing}
+            aria-label={isRefreshing ? t.topbar.refreshing : t.topbar.refreshSync}
+            title={isRefreshing ? t.topbar.refreshing : t.topbar.refreshSync}
+            className="min-h-[36px] min-w-[36px] sm:h-9 sm:w-9 shrink-0 rounded-lg border border-[var(--t-border)] bg-[var(--t-surface)] text-[var(--t-text-secondary)] hover:text-[var(--t-text)] hover:bg-[var(--t-hover)] disabled:opacity-60 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--t-ring)]"
+          >
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+          </button>
 
           <button
             type="button"

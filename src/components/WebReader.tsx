@@ -349,6 +349,8 @@ export function WebReader({
   const sessionStartRef = useRef<number>(Date.now());
   const manualExitRef = useRef(false);
   const lastFlushedKeyRef = useRef<string>('');
+  const lastAppliedRemoteAtRef = useRef<string | undefined>(progress?.lastReadAt);
+  const lastLocalSaveAtRef = useRef<number>(0);
   const latestProgressRef = useRef<{
     bookId: string;
     chapterIndex: number;
@@ -911,6 +913,7 @@ export function WebReader({
       const now = Date.now();
       const deltaSec = Math.max(0, Math.round((now - sessionStartRef.current) / 1000));
       sessionStartRef.current = now;
+      lastLocalSaveAtRef.current = now;
       const {
         bookId,
         chapterIndex: chIdx,
@@ -946,6 +949,7 @@ export function WebReader({
       const key = `${chIdx}:${pct}:${Math.round(chFrac * 1000)}`;
       if (key === lastFlushedKeyRef.current && deltaSec === 0) return;
       sessionStartRef.current = now;
+      lastLocalSaveAtRef.current = now;
       lastFlushedKeyRef.current = key;
       void save({
         bookId,
@@ -986,6 +990,7 @@ export function WebReader({
       const now = Date.now();
       const deltaSec = Math.max(0, Math.round((now - sessionStartRef.current) / 1000));
       sessionStartRef.current = now;
+      lastLocalSaveAtRef.current = now;
       const w = chapterWeights[nextIdx] || { start: 0, end: 1, fraction: 1 };
       const estimatedChapterStartPct = Math.min(
         100,
@@ -1012,6 +1017,86 @@ export function WebReader({
     },
     [book.id, chapterIndex, chapterWeights, onSaveProgress]
   );
+
+  useEffect(() => {
+    if (isNativePdf || !progress?.lastReadAt) return;
+    if (progress.lastReadAt === lastAppliedRemoteAtRef.current) return;
+
+    const remoteMs = Date.parse(progress.lastReadAt);
+    lastAppliedRemoteAtRef.current = progress.lastReadAt;
+    if (Number.isFinite(remoteMs) && remoteMs <= lastLocalSaveAtRef.current + 3000) {
+      return;
+    }
+
+    const targetCh = Math.min(
+      Math.max(0, totalChapters - 1),
+      Math.max(0, progress.currentChapterIndex || 0)
+    );
+    const targetFrac =
+      typeof progress.chapterProgressFraction === 'number' && !isNaN(progress.chapterProgressFraction)
+        ? Math.max(0, Math.min(1, progress.chapterProgressFraction))
+        : 0;
+
+    if (targetCh === chapterIndex && Math.abs(targetFrac - inChapterFraction) <= 0.02) {
+      return;
+    }
+
+    userNavigatedRef.current = false;
+    lastFlushedKeyRef.current = `${targetCh}:${progress.percentage || 0}:${Math.round(targetFrac * 1000)}`;
+
+    if (targetCh === chapterIndex) {
+      if (effectiveFlipMode === 'scroll') {
+        setScrollFraction(targetFrac);
+        const el = scrollContainerRef.current;
+        if (el) {
+          const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTop = targetFrac * maxScroll;
+        }
+      } else {
+        const targetChar = targetFrac * measuredChapterTotalChars;
+        let matchedIdx = Math.max(0, totalPages - 1);
+        for (let p = 0; p < pages.length; p += 1) {
+          if ((pages[p].charEnd ?? 0) >= targetChar) {
+            matchedIdx = p;
+            break;
+          }
+        }
+        const aligned = isDoubleSpread ? matchedIdx - (matchedIdx % 2) : matchedIdx;
+        charAnchorRef.current = targetFrac;
+        setSkipNextAnim(true);
+        setCurrentPage(aligned);
+        setTurnSeq((k) => k + 1);
+      }
+    } else {
+      startAtEndOfChapterRef.current = false;
+      pendingChapterFractionRef.current = targetFrac;
+      charAnchorRef.current = targetFrac;
+      setSkipNextAnim(true);
+      setTurnDir(targetCh >= chapterIndex ? 'next' : 'prev');
+      setChapterIndex(targetCh);
+      setCurrentPage(0);
+      setScrollFraction(targetFrac);
+      setTurnSeq((k) => k + 1);
+    }
+
+    setSyncBadge(true);
+    const timer = window.setTimeout(() => setSyncBadge(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [
+    chapterIndex,
+    effectiveFlipMode,
+    inChapterFraction,
+    isDoubleSpread,
+    isNativePdf,
+    measuredChapterTotalChars,
+    pages,
+    progress?.chapterProgressFraction,
+    progress?.currentChapterIndex,
+    progress?.lastReadAt,
+    progress?.percentage,
+    totalChapters,
+    totalPages,
+  ]);
 
   const startFlipbookTurn = useCallback(
     (dir: 'next' | 'prev') => {

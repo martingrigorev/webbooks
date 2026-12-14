@@ -19,6 +19,8 @@ export const translations = {
       searchPlaceholder: 'Search titles, authors, series, or tags…',
       uploadBook: 'Upload',
       switchTheme: 'Toggle theme',
+      refreshSync: 'Refresh & sync progress',
+      refreshing: 'Syncing…',
       language: 'Language',
     },
     auth: {
@@ -325,6 +327,8 @@ export const translations = {
       searchPlaceholder: 'Buscar títulos, autores, series o etiquetas…',
       uploadBook: 'Subir',
       switchTheme: 'Cambiar tema',
+      refreshSync: 'Actualizar y sincronizar progreso',
+      refreshing: 'Sincronizando…',
       language: 'Idioma',
     },
     auth: {
@@ -631,6 +635,8 @@ export const translations = {
       searchPlaceholder: 'Поиск по названию, автору, серии или тегу…',
       uploadBook: 'Загрузить',
       switchTheme: 'Сменить тему',
+      refreshSync: 'Обновить и синхронизировать прогресс',
+      refreshing: 'Синхронизация…',
       language: 'Язык',
     },
     auth: {

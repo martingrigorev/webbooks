@@ -1,4 +1,4 @@
-import { Check, Copy, Share2, X } from 'lucide-react';
+import { Check, Copy, RefreshCw, Share2, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthGate } from './components/AuthGate.tsx';
 import { LibraryView } from './components/LibraryView.tsx';
@@ -195,6 +195,12 @@ export default function App() {
   const [readingBookId, setReadingBookId] = useState<string | null>(null);
   const [loadingBookId, setLoadingBookId] = useState<string | null>(null);
   const loadedChapterBookIdsRef = useRef<Set<string>>(new Set());
+  const lastSyncAtRef = useRef<number>(0);
+  const syncInFlightRef = useRef<Promise<void> | null>(null);
+  const inFlightProgressWritesRef = useRef<number>(0);
+  const lastProgressWriteAtRef = useRef<number>(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
   const [uploadModalFiles, setUploadModalFiles] = useState<File[] | null>(null);
   const [uploadResetNonce, setUploadResetNonce] = useState(0);
 
@@ -328,31 +334,133 @@ export default function App() {
     [authToken]
   );
 
-  const loadSnapshot = useCallback(
-    async (tokenOverride?: string | null) => {
-      const headers: Record<string, string> = { 'X-Requested-With': 'BooksApp' };
-      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
-      if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
-
-      const snapRes = await fetch('/api/snapshot', {
-        cache: 'no-store',
-        credentials: 'include',
-        headers,
+  const mergeSyncedSnapshot = useCallback((incoming: LibrarySnapshot, preserveRecentProgress: boolean) => {
+    setSnapshot((prev) => {
+      if (!prev) return incoming;
+      const prevBookMap = new Map(prev.books.map((b) => [b.id, b]));
+      const mergedBooks = incoming.books.map((book) => {
+        const old = prevBookMap.get(book.id);
+        if (
+          old &&
+          loadedChapterBookIdsRef.current.has(book.id) &&
+          old.chapters.some((ch) => Boolean(ch.content && ch.content.length > 0)) &&
+          !book.chapters.some((ch) => Boolean(ch.content && ch.content.length > 0))
+        ) {
+          return { ...book, chapters: old.chapters };
+        }
+        return book;
       });
-      if (snapRes.status === 401) {
-        setAuthUser(null);
-        setAuthToken(null);
-        setSnapshot(null);
+
+      let mergedProgress = incoming.progress;
+      if (preserveRecentProgress) {
+        const keyOf = (p: ReadingProgress) => `${p.bookId}::${p.profileId}`;
+        const mergedMap = new Map<string, ReadingProgress>();
+        for (const p of incoming.progress) {
+          mergedMap.set(keyOf(p), p);
+        }
+        for (const localP of prev.progress) {
+          const k = keyOf(localP);
+          const remoteP = mergedMap.get(k);
+          const localTime = Date.parse(localP.lastReadAt || '') || 0;
+          const remoteTime = remoteP ? Date.parse(remoteP.lastReadAt || '') || 0 : 0;
+          if (!remoteP || localTime >= remoteTime) {
+            mergedMap.set(k, localP);
+          }
+        }
+        mergedProgress = Array.from(mergedMap.values());
+      }
+
+      return {
+        ...incoming,
+        books: mergedBooks,
+        progress: mergedProgress,
+      };
+    });
+  }, []);
+
+  const syncSnapshot = useCallback(
+    async (opts?: { tokenOverride?: string | null; force?: boolean; showSpinner?: boolean }) => {
+      const force = Boolean(opts?.force);
+      const showSpinner = Boolean(opts?.showSpinner);
+      const effectiveToken = opts?.tokenOverride !== undefined ? opts.tokenOverride : authToken;
+
+      if (!force && Date.now() - lastSyncAtRef.current < 1500) {
+        (
+          window as Window & {
+            WebBooksSyncBridge?: { onSyncFinished?: () => void };
+          }
+        ).WebBooksSyncBridge?.onSyncFinished?.();
         return;
       }
-      if (!snapRes.ok) throw new Error('Failed to load library');
-      const data = (await snapRes.json()) as LibrarySnapshot;
-      loadedChapterBookIdsRef.current.clear();
-      setSnapshot(data);
-      if (data.appName) setAppName(data.appName);
-      setError('');
+
+      if (syncInFlightRef.current && !force) {
+        return syncInFlightRef.current;
+      }
+
+      const run = async () => {
+        if (showSpinner) setIsRefreshing(true);
+        try {
+          const headers: Record<string, string> = {
+            'X-Requested-With': 'BooksApp',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          };
+          if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+
+          const url = force ? `/api/snapshot?_ts=${Date.now()}` : '/api/snapshot';
+          const snapRes = await fetch(url, {
+            cache: 'no-store',
+            credentials: 'include',
+            headers,
+          });
+          if (snapRes.status === 401) {
+            setAuthUser(null);
+            setAuthToken(null);
+            setSnapshot(null);
+            return;
+          }
+          if (!snapRes.ok) throw new Error('Failed to load library');
+          const data = (await snapRes.json()) as LibrarySnapshot;
+          lastSyncAtRef.current = Date.now();
+          const hasRecentLocalWrite =
+            inFlightProgressWritesRef.current > 0 ||
+            Date.now() - lastProgressWriteAtRef.current < 2000;
+          mergeSyncedSnapshot(data, hasRecentLocalWrite);
+          if (data.appName) setAppName(data.appName);
+          setError('');
+        } catch {
+          if (showSpinner) {
+            setShareToast({
+              message: translations[lang].topbar.refreshSync,
+              tone: 'err',
+            });
+          }
+        } finally {
+          if (showSpinner) setIsRefreshing(false);
+          (
+            window as Window & {
+              WebBooksSyncBridge?: { onSyncFinished?: () => void };
+            }
+          ).WebBooksSyncBridge?.onSyncFinished?.();
+        }
+      };
+
+      const promise = run().finally(() => {
+        if (syncInFlightRef.current === promise) {
+          syncInFlightRef.current = null;
+        }
+      });
+      syncInFlightRef.current = promise;
+      return promise;
     },
-    [authToken]
+    [authToken, lang, mergeSyncedSnapshot]
+  );
+
+  const loadSnapshot = useCallback(
+    async (tokenOverride?: string | null) => {
+      await syncSnapshot({ tokenOverride, force: true });
+    },
+    [syncSnapshot]
   );
 
   const bootstrapAuthAndLibrary = useCallback(async () => {
@@ -380,6 +488,7 @@ export default function App() {
           if (snapRes.ok) {
             const snapData = (await snapRes.json()) as LibrarySnapshot;
             loadedChapterBookIdsRef.current.clear();
+            lastSyncAtRef.current = Date.now();
             setSnapshot(snapData);
             if (snapData.appName) setAppName(snapData.appName);
           } else if (snapRes.status === 401) {
@@ -406,6 +515,132 @@ export default function App() {
   useEffect(() => {
     void bootstrapAuthAndLibrary();
   }, [bootstrapAuthAndLibrary]);
+
+  const isAuthenticatedReady = Boolean(authUser && !mustChangePassword && snapshot);
+  const canPullToRefresh =
+    isAuthenticatedReady &&
+    !readingBookId &&
+    !selectedBookId &&
+    uploadModalFiles === null &&
+    !mobileNavOpen;
+
+  useEffect(() => {
+    const win = window as Window & {
+      __wbTriggerSync?: (force?: boolean, silent?: boolean) => void;
+      WebBooksSyncBridge?: {
+        setPullRefreshAllowed?: (allowed: boolean) => void;
+      };
+    };
+    win.__wbTriggerSync = (force = false, silent = false) => {
+      if (!isAuthenticatedReady) {
+        void bootstrapAuthAndLibrary();
+        return;
+      }
+      void syncSnapshot({
+        force: Boolean(force),
+        showSpinner: Boolean(force) && !silent,
+      });
+    };
+    win.WebBooksSyncBridge?.setPullRefreshAllowed?.(canPullToRefresh);
+    return () => {
+      if (win.__wbTriggerSync) delete win.__wbTriggerSync;
+    };
+  }, [bootstrapAuthAndLibrary, canPullToRefresh, isAuthenticatedReady, syncSnapshot]);
+
+  useEffect(() => {
+    if (!isAuthenticatedReady) return;
+
+    const triggerAutoSync = () => {
+      if (document.visibilityState === 'visible') {
+        void syncSnapshot({ force: false });
+      }
+    };
+    const triggerOnlineSync = () => {
+      void syncSnapshot({ force: true });
+    };
+
+    window.addEventListener('focus', triggerAutoSync);
+    window.addEventListener('pageshow', triggerAutoSync);
+    window.addEventListener('online', triggerOnlineSync);
+    document.addEventListener('visibilitychange', triggerAutoSync);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void syncSnapshot({ force: false });
+      }
+    }, 25000);
+
+    return () => {
+      window.removeEventListener('focus', triggerAutoSync);
+      window.removeEventListener('pageshow', triggerAutoSync);
+      window.removeEventListener('online', triggerOnlineSync);
+      document.removeEventListener('visibilitychange', triggerAutoSync);
+      window.clearInterval(intervalId);
+    };
+  }, [isAuthenticatedReady, syncSnapshot]);
+
+  useEffect(() => {
+    const win = window as Window & { WebBooksSyncBridge?: unknown };
+    if (!canPullToRefresh || Boolean(win.WebBooksSyncBridge)) {
+      setPullDistance(0);
+      return;
+    }
+
+    let startY: number | null = null;
+    let startX = 0;
+    let activePull = 0;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || window.scrollY > 1) {
+        startY = null;
+        return;
+      }
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      activePull = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (startY === null || e.touches.length !== 1) return;
+      if (window.scrollY > 1) {
+        startY = null;
+        activePull = 0;
+        setPullDistance(0);
+        return;
+      }
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (dy <= 0 || (activePull === 0 && dy < dx * 1.35)) {
+        if (dy <= 0) {
+          activePull = 0;
+          setPullDistance(0);
+        }
+        return;
+      }
+      activePull = Math.min(96, dy * 0.48);
+      setPullDistance(activePull);
+    };
+
+    const onTouchEnd = () => {
+      if (activePull >= 64) {
+        void syncSnapshot({ force: true, showSpinner: true });
+      }
+      startY = null;
+      activePull = 0;
+      setPullDistance(0);
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [canPullToRefresh, syncSnapshot]);
 
   useEffect(() => {
     setClientAuthToken(authToken);
@@ -800,6 +1035,8 @@ export default function App() {
       return { ...prev, progress: nextProgress };
     });
 
+    inFlightProgressWritesRef.current += 1;
+    lastProgressWriteAtRef.current = Date.now();
     try {
       const res = await fetch('/api/progress', {
         method: 'PUT',
@@ -827,6 +1064,9 @@ export default function App() {
       });
     } catch {
       // background flush fallback
+    } finally {
+      inFlightProgressWritesRef.current = Math.max(0, inFlightProgressWritesRef.current - 1);
+      lastProgressWriteAtRef.current = Date.now();
     }
   };
 
@@ -1227,11 +1467,32 @@ export default function App() {
                 return THEME_SEQUENCE[(idx + 1) % THEME_SEQUENCE.length];
               })
             }
+            onRefresh={() => void syncSnapshot({ force: true, showSpinner: true })}
+            isRefreshing={isRefreshing}
             onOpenMobileNav={() => setMobileNavOpen(true)}
             desktopPinned={desktopPinned}
             onOpenDesktopSlide={() => setDesktopSlideOpen((o) => !o)}
             lang={lang}
           />
+
+          {pullDistance > 10 && (
+            <div
+              aria-hidden="true"
+              className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-transform"
+              style={{ top: `${Math.min(76, 12 + pullDistance * 0.6)}px` }}
+            >
+              <div className="h-9 w-9 rounded-full border border-[var(--t-border)] bg-[var(--t-surface)] shadow-lg flex items-center justify-center text-[var(--t-text)]">
+                <RefreshCw
+                  className={`h-4 w-4 ${pullDistance >= 64 ? 'animate-spin' : ''}`}
+                  style={
+                    pullDistance < 64
+                      ? { transform: `rotate(${Math.round(pullDistance * 4)}deg)` }
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+          )}
 
           <main className="flex-1">
             <Suspense
@@ -1419,7 +1680,12 @@ export default function App() {
                 authUser?.profileId
               )}
               onSaveProgress={handleUpdateProgress}
-              onExit={() => setReadingBookId(null)}
+              onExit={() => {
+                setReadingBookId(null);
+                window.setTimeout(() => {
+                  void syncSnapshot({ force: false });
+                }, 400);
+              }}
               lang={lang}
               enable3DEffects={enable3DEffects}
             />
