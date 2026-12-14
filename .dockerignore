@@ -6,3 +6,7 @@ data
 .aistudio
 .env
 *.log
+android
+.github
+dist-apk
+

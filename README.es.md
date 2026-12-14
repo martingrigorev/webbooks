@@ -59,3 +59,14 @@ Se configuran en `docker-compose.yml` o en un archivo `.env` (ver `.env.example`
 git pull
 docker compose up -d --build
 ```
+
+---
+
+## Compilación de APK Android en GitHub
+
+El repositorio incluye el proyecto Android (`android/`) y el flujo `.github/workflows/build-apk.yml`:
+
+- Al hacer push a `main`/`master`, crear un tag `v*` o ejecutar **Actions → Build Android APK → Run workflow**, se compila y firma automáticamente `WebBooks.apk` (disponible en **Artifacts** y en **Releases** para tags `v*`).
+- En el primer inicio, la app pedirá la URL de tu servidor WebBooks (HTTPS o red local `http://...`), o puedes definir `server_url` al lanzar el workflow manualmente.
+- Opcionalmente puedes añadir los secretos `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` para firmar con tu propio keystore.
+

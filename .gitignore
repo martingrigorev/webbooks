@@ -12,3 +12,11 @@ book/*
 book/files/*
 !book/files/.gitkeep
 .aistudio/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.jks
+android/app/*.jks
+dist-apk/
+

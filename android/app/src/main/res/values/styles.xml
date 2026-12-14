@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.WebBooks" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/wb_bg_light</item>
+        <item name="android:colorBackground">@color/wb_bg_light</item>
+        <item name="android:statusBarColor">@color/wb_bg_light</item>
+        <item name="android:navigationBarColor">@color/wb_bg_light</item>
+    </style>
+</resources>

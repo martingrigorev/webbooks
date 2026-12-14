@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wb_bg_light">#FAFAFA</color>
+    <color name="wb_bg_dark">#121212</color>
+    <color name="wb_input_bg_light">#F0F0F0</color>
+    <color name="wb_input_bg_dark">#1E1E1E</color>
+    <color name="wb_border_light">#D4D4D4</color>
+    <color name="wb_border_dark">#333333</color>
+    <color name="wb_accent">#171717</color>
+</resources>

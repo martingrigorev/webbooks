@@ -59,3 +59,14 @@ docker compose up -d --build
 git pull
 docker compose up -d --build
 ```
+
+---
+
+## Сборка Android APK в GitHub
+
+В репозиторий добавлен Android-проект (`android/`) и workflow `.github/workflows/build-apk.yml`:
+
+- При пуше в `main`/`master`, теге `v*` или ручном запуске через **Actions → Build Android APK → Run workflow** автоматически собирается и подписывается `WebBooks.apk` (доступен в **Artifacts** и в **Releases** для тегов `v*`).
+- При первом запуске приложение предложит указать адрес вашего сервера WebBooks (HTTPS или локальный адрес вида `http://192.168.1.x:3026`), либо его можно сразу «зашить» при ручном запуске workflow в поле `server_url`.
+- Для постоянной подписи при обновлениях можно добавить в **Settings → Secrets and variables → Actions** секреты `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+

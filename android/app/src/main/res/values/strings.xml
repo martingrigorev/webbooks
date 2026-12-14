@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_title">Connect to Server</string>
+    <string name="setup_desc">Enter the address of your self-hosted WebBooks server (HTTPS or local network URL).</string>
+    <string name="setup_hint">https://books.example.com</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_invalid_url">Please enter a valid server URL</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_change_server">Change Server</string>
+    <string name="shortcut_change_server">Change server</string>
+    <string name="error_title">Unable to connect</string>
+    <string name="error_desc">Check your internet connection or verify the server address.</string>
+    <string name="download_started">Downloading %1$s…</string>
+    <string name="download_saved">Saved to Downloads: %1$s</string>
+    <string name="download_failed">Download failed</string>
+</resources>
