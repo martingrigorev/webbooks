@@ -5,10 +5,13 @@ type IconProps = SVGProps<SVGSVGElement>;
 
 export function BrandBooksIcon({ className = 'h-6 w-6', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className={`text-[var(--t-text)] ${className}`} {...props}>
-      <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" />
-      <path d="M6.5 8.5A1.5 1.5 0 0 1 8 7h2.75A1.25 1.25 0 0 1 12 8.25v9A1.25 1.25 0 0 0 10.75 16H8a1.5 1.5 0 0 0-1.5 1.5v-9Z" />
-      <path d="M17.5 8.5A1.5 1.5 0 0 0 16 7h-2.75A1.25 1.25 0 0 0 12 8.25v9A1.25 1.25 0 0 1 13.25 16H16a1.5 1.5 0 0 1 1.5 1.5v-9Z" />
+    <svg viewBox="0 0 512 512" fill="none" className={`text-[var(--t-text)] ${className}`} {...props}>
+      <rect x="20" y="20" width="472" height="472" rx="104" stroke="currentColor" strokeWidth={28} />
+      <path d="M256 168C239 143 210 134 176 134H132C123.163 134 116 141.163 116 150V332C116 340.837 123.163 348 132 348H176C210 348 239 357 256 378" stroke="currentColor" strokeWidth={26} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M256 168C273 143 302 134 336 134H380C388.837 134 396 141.163 396 150V332C396 340.837 388.837 348 380 348H336C302 348 273 357 256 378" stroke="currentColor" strokeWidth={26} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M256 168V378" stroke="currentColor" strokeWidth={26} strokeLinecap="round" />
+      <path d="M158 202H212M158 248H212M158 294H196" stroke="currentColor" strokeWidth={22} strokeLinecap="round" />
+      <path d="M300 202H354M300 248H354M300 294H338" stroke="currentColor" strokeWidth={22} strokeLinecap="round" />
     </svg>
   );
 }

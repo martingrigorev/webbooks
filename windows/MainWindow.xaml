@@ -124,11 +124,41 @@
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center"
                                 Margin="12,0,8,0">
-                        <Image Source="WebBooks.ico"
-                               Width="16"
-                               Height="16"
-                               Margin="0,0,8,0"
-                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <Viewbox Width="18"
+                                 Height="18"
+                                 Margin="0,0,8,0"
+                                 Stretch="Uniform"
+                                 VerticalAlignment="Center">
+                            <Canvas Width="328" Height="328">
+                                <Path Data="M164,76 C147,51 118,42 84,42 L40,42 C31.163,42 24,49.163 24,58 L24,240 C24,248.837 31.163,256 40,256 L84,256 C118,256 147,265 164,286"
+                                      Stroke="{DynamicResource TitleBarForegroundBrush}"
+                                      StrokeThickness="28"
+                                      StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                                <Path Data="M164,76 C181,51 210,42 244,42 L288,42 C296.837,42 304,49.163 304,58 L304,240 C304,248.837 296.837,256 288,256 L244,256 C210,256 181,265 164,286"
+                                      Stroke="{DynamicResource TitleBarForegroundBrush}"
+                                      StrokeThickness="28"
+                                      StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                                <Path Data="M164,76 L164,286"
+                                      Stroke="{DynamicResource TitleBarForegroundBrush}"
+                                      StrokeThickness="28"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                                <Path Data="M66,110 L120,110 M66,156 L120,156 M66,202 L104,202"
+                                      Stroke="{DynamicResource TitleBarForegroundBrush}"
+                                      StrokeThickness="24"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                                <Path Data="M208,110 L262,110 M208,156 L262,156 M208,202 L246,202"
+                                      Stroke="{DynamicResource TitleBarForegroundBrush}"
+                                      StrokeThickness="24"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
                         <TextBlock x:Name="TitleBarText"
                                    Text="WebBooks"
                                    FontSize="12"
@@ -194,12 +224,48 @@
                             Background="#1C1C1E"
                             BorderBrush="#2E2E32">
                         <StackPanel>
-                            <Image Source="WebBooks.ico"
-                                   Width="56"
-                                   Height="56"
-                                   HorizontalAlignment="Left"
-                                   Margin="0,0,0,18"
-                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                            <Viewbox Width="56"
+                                     Height="56"
+                                     HorizontalAlignment="Left"
+                                     Margin="0,0,0,18"
+                                     Stretch="Uniform">
+                                <Canvas Width="512" Height="512">
+                                    <Rectangle Width="512"
+                                               Height="512"
+                                               RadiusX="112"
+                                               RadiusY="112"
+                                               Fill="#111111"
+                                               Stroke="#26FFFFFF"
+                                               StrokeThickness="8" />
+                                    <Path Data="M256,168 C239,143 210,134 176,134 L132,134 C123.163,134 116,141.163 116,150 L116,332 C116,340.837 123.163,348 132,348 L176,348 C210,348 239,357 256,378"
+                                          Stroke="#FFFFFF"
+                                          StrokeThickness="24"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                    <Path Data="M256,168 C273,143 302,134 336,134 L380,134 C388.837,134 396,141.163 396,150 L396,332 C396,340.837 388.837,348 380,348 L336,348 C302,348 273,357 256,378"
+                                          Stroke="#FFFFFF"
+                                          StrokeThickness="24"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                    <Path Data="M256,168 L256,378"
+                                          Stroke="#FFFFFF"
+                                          StrokeThickness="24"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                    <Path Data="M158,202 L212,202 M158,248 L212,248 M158,294 L196,294"
+                                          Stroke="#FFFFFF"
+                                          StrokeThickness="20"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                    <Path Data="M300,202 L354,202 M300,248 L354,248 M300,294 L338,294"
+                                          Stroke="#FFFFFF"
+                                          StrokeThickness="20"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
 
                             <TextBlock x:Name="SetupTitleText"
                                        FontSize="22"
