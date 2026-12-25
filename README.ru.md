@@ -8,15 +8,18 @@
 
 # WebBooks
 
-**Автономная веб-библиотека, встроенная читалка, PWA и нативное Android-приложение (APK) — без внешних баз данных.**
+**Автономная веб-библиотека, встроенная читалка, PWA и нативные приложения для Android (APK) и Windows (EXE) — без внешних баз данных.**
 
-Храните всю библиотеку электронных книг в одной папке на домашнем сервере, NAS или VPS. Читайте на компьютере, в браузере (PWA) и в Android-приложении с автоматической синхронизацией прогресса между устройствами, 9 едиными темами, 3D-обложками и полным бэкапом в один `.zip`-архив.
+Храните всю библиотеку электронных книг в одной папке на домашнем сервере, NAS или VPS. Читайте на компьютере, в браузере (PWA), в Windows- и Android-приложении с автоматической синхронизацией прогресса между устройствами, 9 едиными темами, 3D-обложками и полным бэкапом в один `.zip`-архив.
 
 <br />
 
 <p>
   <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.apk">
     <img src="https://img.shields.io/badge/Скачать_APK-WebBooks.apk-111111?style=for-the-badge&logo=android&logoColor=3DDC84" alt="Скачать Android APK" />
+  </a>
+  <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe">
+    <img src="https://img.shields.io/badge/Скачать_Windows-WebBooks.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать Windows EXE" />
   </a>
   <a href="https://github.com/martingrigorev/webbooks/releases">
     <img src="https://img.shields.io/badge/GitHub-Релизы-24292F?style=for-the-badge&logo=github" alt="Релизы на GitHub" />
@@ -31,15 +34,16 @@
     <img src="https://img.shields.io/github/v/release/martingrigorev/webbooks?style=flat-square&label=Последний%20релиз&color=111111" alt="Последний релиз" />
   </a>
   <a href="https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml">
-    <img src="https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml/badge.svg" alt="Сборка Android APK" />
+    <img src="https://img.shields.io/github/actions/workflow/status/martingrigorev/webbooks/build-apk.yml?style=flat-square&label=Сборка%20APK%20%26%20EXE" alt="Сборка Android APK и Windows EXE" />
   </a>
   <img src="https://img.shields.io/badge/Форматы-EPUB%20%C2%B7%20FB2%20%C2%B7%20MOBI%20%C2%B7%20AZW%20%C2%B7%20PDF-4B5563?style=flat-square" alt="Форматы" />
   <img src="https://img.shields.io/badge/Docker-Compose_Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/Android-7.0%2B_(API_24%2B)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
+  <img src="https://img.shields.io/badge/Windows-10%2F11_(x64)-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/Языки-RU%20%C2%B7%20EN%20%C2%B7%20ES-6366F1?style=flat-square" alt="Языки" />
 </p>
 
-[Возможности](#возможности) · [Скриншоты](#скриншоты) · [Приложение Android APK](#приложение-android-apk) · [Веб-версия / Браузер](#установка-веб-версии-через-браузер-pwa) · [Установка Docker](#установка-через-docker) · [Релизы](https://github.com/martingrigorev/webbooks/releases)
+[Возможности](#возможности) · [Скриншоты](#скриншоты) · [Приложение Android APK](#приложение-android-apk) · [Приложение Windows EXE](#приложение-windows-exe) · [Веб-версия / Браузер](#установка-веб-версии-через-браузер-pwa) · [Установка Docker](#установка-через-docker) · [Релизы](https://github.com/martingrigorev/webbooks/releases)
 
 </div>
 
@@ -127,10 +131,23 @@
 
 ### Авторелизы и версионирование на GitHub
 
-При каждом пуше в `main`/`master`, теге `v*` или ручном запуске **[Actions → Build Android APK & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** автоматически создаётся новая инкрементальная версия (`v1.0.1`, `v1.0.2`, …), собирается подписанный `WebBooks.apk` (с обновлением `versionCode`/`versionName` и файлом `.sha256`) и сразу публикуется новый релиз в разделе **[Releases](https://github.com/martingrigorev/webbooks/releases)**.
+При каждом пуше в `main`/`master`, теге `v*` или ручном запуске **[Actions → Build Apps (Android & Windows) & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** автоматически создаётся новая инкрементальная версия (`v1.0.1`, `v1.0.2`, …), параллельно собираются подписанный **`WebBooks.apk`** и портативный **`WebBooks.exe`** (вместе с файлами `.sha256`), и оба файла сразу публикуются в одном релизе в разделе **[Releases](https://github.com/martingrigorev/webbooks/releases)**.
 
-- **Адрес сервера по умолчанию**: укажите `server_url` при ручном запуске workflow или сохраните переменную `SERVER_URL` (и опционально `APP_NAME`) в **Settings → Secrets and variables → Actions → Variables**.
+- **Адрес сервера по умолчанию**: укажите `server_url` при ручном запуске workflow или сохраните переменную `SERVER_URL` (и опционально `APP_NAME`) в **Settings → Secrets and variables → Actions → Variables** — адрес автоматически вошьётся и в APK, и в EXE.
 - **Единый ключ подписи для обновлений**: добавьте секреты `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` в **Repository Secrets**, чтобы новые релизы ставились поверх старой версии.
+
+---
+
+## Приложение Windows EXE
+
+Портативный настольный клиент для **Windows 10/11 (x64)** на базе Microsoft Edge WebView2 — открывается как отдельное приложение без установки и без рамок браузера.
+
+> **[Скачать актуальный WebBooks.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe)** · **[Все релизы на GitHub](https://github.com/martingrigorev/webbooks/releases)**
+
+- **Без установки**: один автономный `.exe`-файл (`.NET` уже встроен внутрь, нужен только стандартный Microsoft Edge WebView2 Runtime, предустановленный в Windows 10/11).
+- **Память сессии и окна**: сохраняет адрес сервера, вход, положение и размер окна в `%LOCALAPPDATA%\WebBooks`.
+- **Автосинхронизация и удобные клавиши**: обновляет прогресс при возврате фокуса в окно; `F5` / `Ctrl+R` — обновить, `F11` — полный экран, `Ctrl+Shift+S` — сменить сервер, `Alt+←/→` — назад/вперёд (также доступно в контекстном меню по правому клику).
+- **Файлы и загрузки**: загрузка книг/обложек/бэкапов с ПК и сохранение скачанных файлов в стандартную папку **Загрузки**.
 
 ---
 

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WebBooks</AssemblyName>
+    <RootNamespace>WebBooks</RootNamespace>
+    <Product>WebBooks</Product>
+    <Title>WebBooks</Title>
+    <Description>Desktop client for self-hosted WebBooks e-book library.</Description>
+    <ApplicationIcon>WebBooks.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <DefaultServerUrl></DefaultServerUrl>
+    <AppDisplayName>WebBooks</AppDisplayName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3065.39" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="WebBooks.ico" />
+    <AssemblyMetadata Include="DefaultServerUrl" Value="$(DefaultServerUrl)" />
+    <AssemblyMetadata Include="AppDisplayName" Value="$(AppDisplayName)" />
+  </ItemGroup>
+</Project>

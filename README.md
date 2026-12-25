@@ -8,15 +8,18 @@
 
 # WebBooks
 
-**Self-hosted e-book library, built-in Web Reader, PWA, and native Android APK — zero external database required.**
+**Self-hosted e-book library, built-in Web Reader, PWA, and native apps for Android (APK) and Windows (EXE) — zero external database required.**
 
-Keep your entire e-book collection in a single portable folder on your home server, NAS, or VPS. Read seamlessly across desktop, browser PWA, and the native Android app with automatic cross-device progress sync, 9 cohesive themes, 3D covers & page turns, share links, and full `.zip` backups.
+Keep your entire e-book collection in a single portable folder on your home server, NAS, or VPS. Read seamlessly across desktop, browser PWA, Windows, and Android apps with automatic cross-device progress sync, 9 cohesive themes, 3D covers & page turns, share links, and full `.zip` backups.
 
 <br />
 
 <p>
   <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.apk">
     <img src="https://img.shields.io/badge/Download_APK-WebBooks.apk-111111?style=for-the-badge&logo=android&logoColor=3DDC84" alt="Download Android APK" />
+  </a>
+  <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe">
+    <img src="https://img.shields.io/badge/Download_Windows-WebBooks.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download Windows EXE" />
   </a>
   <a href="https://github.com/martingrigorev/webbooks/releases">
     <img src="https://img.shields.io/badge/GitHub-Releases-24292F?style=for-the-badge&logo=github" alt="GitHub Releases" />
@@ -31,15 +34,16 @@ Keep your entire e-book collection in a single portable folder on your home serv
     <img src="https://img.shields.io/github/v/release/martingrigorev/webbooks?style=flat-square&label=Latest%20Release&color=111111" alt="Latest Release" />
   </a>
   <a href="https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml">
-    <img src="https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml/badge.svg" alt="Build Android APK" />
+    <img src="https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml/badge.svg" alt="Build Android APK & Windows EXE" />
   </a>
   <img src="https://img.shields.io/badge/Formats-EPUB%20%C2%B7%20FB2%20%C2%B7%20MOBI%20%C2%B7%20AZW%20%C2%B7%20PDF-4B5563?style=flat-square" alt="Formats" />
   <img src="https://img.shields.io/badge/Docker-Compose_Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/Android-7.0%2B_(API_24%2B)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
+  <img src="https://img.shields.io/badge/Windows-10%2F11_(x64)-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
   <img src="https://img.shields.io/badge/UI-EN%20%C2%B7%20RU%20%C2%B7%20ES-6366F1?style=flat-square" alt="Languages" />
 </p>
 
-[Features](#features) · [Screenshots](#screenshots) · [Android APK](#android-apk-app) · [Browser / PWA Install](#web-version-installation-via-browser-pwa) · [Docker Setup](#docker-installation) · [Releases](https://github.com/martingrigorev/webbooks/releases)
+[Features](#features) · [Screenshots](#screenshots) · [Android APK](#android-apk-app) · [Windows EXE](#windows-desktop-app) · [Browser / PWA Install](#web-version-installation-via-browser-pwa) · [Docker Setup](#docker-installation) · [Releases](https://github.com/martingrigorev/webbooks/releases)
 
 </div>
 
@@ -127,10 +131,23 @@ The native Android client wraps your self-hosted WebBooks instance in a clean di
 
 ### Automated Versioned GitHub Releases
 
-Every push to `main`/`master`, `v*` tag, or manual run in **[Actions → Build Android APK & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** automatically increments the version (`v1.0.1`, `v1.0.2`, …), embeds `versionCode`/`versionName` into the signed `WebBooks.apk` (+ `.sha256` checksum), and publishes a new release under **[GitHub Releases](https://github.com/martingrigorev/webbooks/releases)**.
+Every push to `main`/`master`, `v*` tag, or manual run in **[Actions → Build Apps (Android & Windows) & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** automatically increments the version (`v1.0.1`, `v1.0.2`, …), builds both signed **`WebBooks.apk`** and portable **`WebBooks.exe`** (with `.sha256` checksums) in parallel, and publishes them together in one release under **[GitHub Releases](https://github.com/martingrigorev/webbooks/releases)**.
 
-- **Optional preconfigured server**: set repository variable `SERVER_URL` (and optional `APP_NAME`) under **Settings → Secrets and variables → Actions → Variables**, or pass `server_url` on manual workflow run.
+- **Optional preconfigured server**: set repository variable `SERVER_URL` (and optional `APP_NAME`) under **Settings → Secrets and variables → Actions → Variables**, or pass `server_url` on manual workflow run — applied to both APK and EXE.
 - **Consistent signing key for in-place updates**: add `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` to **Repository Secrets**.
+
+---
+
+## Windows Desktop App
+
+Portable native desktop client for **Windows 10/11 (x64)** powered by Microsoft Edge WebView2 — launches in a clean standalone window with no installer required.
+
+> **[Download Latest WebBooks.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe)** · **[All GitHub Releases](https://github.com/martingrigorev/webbooks/releases)**
+
+- **Portable single EXE**: self-contained `.NET 8` binary (uses the built-in Windows Edge WebView2 Runtime).
+- **Persistent state**: saves your server URL, login session, and window size/position inside `%LOCALAPPDATA%\WebBooks`.
+- **Auto-sync & shortcuts**: triggers sync on window focus; `F5` / `Ctrl+R` reload, `F11` fullscreen, `Ctrl+Shift+S` change server, `Alt+←/→` back/forward (also available in the right-click context menu).
+- **File uploads & downloads**: upload books, covers, and backups from disk, and download books or `.zip` exports straight to your Downloads folder.
 
 ---
 

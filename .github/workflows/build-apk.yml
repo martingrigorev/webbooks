@@ -1,4 +1,4 @@
-name: Build Android APK & Auto-Release
+name: Build Apps (Android & Windows) & Auto-Release
 
 on:
   push:
@@ -20,31 +20,34 @@ on:
         default: "WebBooks"
         type: string
       publish_release:
-        description: "Automatically create a new versioned GitHub Release with WebBooks.apk"
+        description: "Automatically create a new versioned GitHub Release with Android APK and Windows EXE"
         required: false
         default: true
         type: boolean
 
 concurrency:
-  group: build-apk-${{ github.ref }}
+  group: build-apps-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
-  build-apk:
-    name: Build Signed APK & Publish Release
+  resolve-version:
+    name: Resolve Release Version
     if: ${{ github.actor != 'github-actions[bot]' }}
     runs-on: ubuntu-latest
-
+    outputs:
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+      version_name: ${{ steps.ver.outputs.version_name }}
+      version_code: ${{ steps.ver.outputs.version_code }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Resolve incremental release version
+      - name: Compute incremental release version
         id: ver
         run: |
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
@@ -67,6 +70,15 @@ jobs:
           echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: $TAG (versionCode=$VCODE, versionName=$VNAME)"
+
+  build-apk:
+    name: Build Android APK
+    needs: resolve-version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -129,8 +141,8 @@ jobs:
         env:
           SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL || '' }}
           APP_NAME: ${{ inputs.app_name || vars.APP_NAME || 'WebBooks' }}
-          APP_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
-          APP_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          APP_VERSION_CODE: ${{ needs.resolve-version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ needs.resolve-version.outputs.version_name }}
         run: |
           gradle assembleRelease --no-daemon \
             -PdefaultServerUrl="$SERVER_URL" \
@@ -148,32 +160,143 @@ jobs:
           APK_FILE="${SAFE_NAME}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/${APK_FILE}"
           (cd dist-apk && sha256sum "${APK_FILE}" > "${APK_FILE}.sha256")
-          echo "APK_FILE=${APK_FILE}" >> "$GITHUB_ENV"
-          echo "APK_SHA256=$(awk '{print $1}' "dist-apk/${APK_FILE}.sha256")" >> "$GITHUB_ENV"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: WebBooks-Android-APK-${{ steps.ver.outputs.release_tag }}
+          name: WebBooks-Android-APK-${{ needs.resolve-version.outputs.release_tag }}
           path: dist-apk/*
           retention-days: 30
 
+  build-windows:
+    name: Build Windows EXE
+    needs: resolve-version
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish self-contained Windows EXE
+        shell: pwsh
+        env:
+          SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL || '' }}
+          APP_NAME: ${{ inputs.app_name || vars.APP_NAME || 'WebBooks' }}
+          APP_VERSION: ${{ needs.resolve-version.outputs.version_name }}
+        run: |
+          $rawVer = ($env:APP_VERSION -replace '[^0-9.]', '').Trim('.')
+          $parts = @($rawVer -split '\.' | Where-Object { $_ -ne '' })
+          while ($parts.Count -lt 3) { $parts += '0' }
+          $semver = "$($parts[0]).$($parts[1]).$($parts[2])"
+          $fileVer = "$semver.0"
+
+          $appName = if ([string]::IsNullOrWhiteSpace($env:APP_NAME)) { 'WebBooks' } else { $env:APP_NAME }
+          $publishArgs = @(
+            'publish', 'windows/WebBooks.csproj',
+            '-c', 'Release',
+            '-r', 'win-x64',
+            '--self-contained', 'true',
+            '-p:PublishSingleFile=true',
+            '-p:IncludeNativeLibrariesForSelfExtract=true',
+            '-p:IncludeAllContentForSelfExtract=true',
+            '-p:EnableCompressionInSingleFile=true',
+            "-p:Version=$semver",
+            "-p:AssemblyVersion=$fileVer",
+            "-p:FileVersion=$fileVer",
+            "-p:InformationalVersion=$env:APP_VERSION",
+            "-p:AppDisplayName=$appName",
+            '-o', 'publish-win'
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:SERVER_URL)) {
+            $publishArgs += "-p:DefaultServerUrl=$($env:SERVER_URL)"
+          }
+          dotnet @publishArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage Windows EXE and checksum
+        shell: pwsh
+        env:
+          APP_NAME: ${{ inputs.app_name || vars.APP_NAME || 'WebBooks' }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          $safeName = ($env:APP_NAME -replace '[^a-zA-Z0-9._-]', '')
+          if ([string]::IsNullOrWhiteSpace($safeName)) { $safeName = 'WebBooks' }
+          $exeFile = "$safeName.exe"
+          Copy-Item -Path 'publish-win/WebBooks.exe' -Destination "dist-win/$exeFile" -Force
+          $hash = (Get-FileHash -Path "dist-win/$exeFile" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $exeFile" | Set-Content -Path "dist-win/$exeFile.sha256" -NoNewline -Encoding ascii
+
+      - name: Upload Windows workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebBooks-Windows-${{ needs.resolve-version.outputs.release_tag }}
+          path: dist-win/*
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build-apk, build-windows]
+    if: ${{ !cancelled() && (needs.build-apk.result == 'success' || needs.build-windows.result == 'success') && (startsWith(github.ref, 'refs/tags/v') || github.event_name != 'workflow_dispatch' || inputs.publish_release != false) }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate release notes body
+        id: notes
+        env:
+          RELEASE_TAG: ${{ needs.resolve-version.outputs.release_tag }}
+          VERSION_CODE: ${{ needs.resolve-version.outputs.version_code }}
+        run: |
+          {
+            echo "Automated builds for **WebBooks ${RELEASE_TAG}** (\`versionCode: ${VERSION_CODE}\`)."
+            echo ""
+            if ls release-assets/*.apk >/dev/null 2>&1; then
+              APK_PATH=$(ls release-assets/*.apk | head -n 1)
+              APK_NAME=$(basename "$APK_PATH")
+              APK_SHA=""
+              if [ -f "${APK_PATH}.sha256" ]; then
+                APK_SHA=$(awk '{print $1}' "${APK_PATH}.sha256")
+              fi
+              echo "### Android (APK)"
+              echo "1. Download **\`${APK_NAME}\`** from the assets below."
+              echo "2. Open the file on your Android device (Android 7.0+) and allow installation if prompted."
+              echo "3. Launch **WebBooks** and enter the URL of your self-hosted server (\`https://...\` or \`http://192.168.1.x:3026\`)."
+              [ -n "$APK_SHA" ] && echo "" && echo "**APK SHA-256:** \`${APK_SHA}\`"
+              echo ""
+            fi
+            if ls release-assets/*.exe >/dev/null 2>&1; then
+              EXE_PATH=$(ls release-assets/*.exe | head -n 1)
+              EXE_NAME=$(basename "$EXE_PATH")
+              EXE_SHA=""
+              if [ -f "${EXE_PATH}.sha256" ]; then
+                EXE_SHA=$(awk '{print $1}' "${EXE_PATH}.sha256")
+              fi
+              echo "### Windows (Portable Desktop App)"
+              echo "1. Download **\`${EXE_NAME}\`** from the assets below (no installation required, Windows 10/11 x64)."
+              echo "2. Run **\`${EXE_NAME}\`** and enter your WebBooks server URL."
+              echo "3. Shortcuts: \`F5\` reload · \`F11\` fullscreen · \`Ctrl+Shift+S\` change server."
+              [ -n "$EXE_SHA" ] && echo "" && echo "**EXE SHA-256:** \`${EXE_SHA}\`"
+              echo ""
+            fi
+          } > release-body.md
+
       - name: Publish versioned GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name != 'workflow_dispatch' || inputs.publish_release != false }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.release_tag }}
+          tag_name: ${{ needs.resolve-version.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
-          name: "WebBooks ${{ steps.ver.outputs.release_tag }}"
+          name: "WebBooks ${{ needs.resolve-version.outputs.release_tag }}"
           generate_release_notes: true
           make_latest: true
-          body: |
-            Automated signed Android APK build for **WebBooks ${{ steps.ver.outputs.release_tag }}** (`versionCode: ${{ steps.ver.outputs.version_code }}`).
-
-            ### Quick Install (Android)
-            1. Download **`${{ env.APK_FILE }}`** from the assets below.
-            2. Open the downloaded file on your Android device and allow installation from your browser or file manager if prompted.
-            3. Launch **WebBooks** and enter the URL of your self-hosted server (`https://...` or local Wi-Fi address like `http://192.168.1.x:3026`).
-
-            **SHA-256:** `${{ env.APK_SHA256 }}`
-          files: dist-apk/*
+          body_path: release-body.md
+          files: release-assets/*
