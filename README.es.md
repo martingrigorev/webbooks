@@ -18,8 +18,8 @@ Guarda toda tu colección en una carpeta portable en tu servidor, NAS o VPS. Lee
   <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.apk">
     <img src="https://img.shields.io/badge/Descargar_APK-WebBooks.apk-111111?style=for-the-badge&logo=android&logoColor=3DDC84" alt="Descargar APK de Android" />
   </a>
-  <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe">
-    <img src="https://img.shields.io/badge/Descargar_Windows-WebBooks.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar EXE de Windows" />
+  <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks-Setup.exe">
+    <img src="https://img.shields.io/badge/Descargar_Windows-WebBooks--Setup.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar instalador de Windows" />
   </a>
   <a href="https://github.com/martingrigorev/webbooks/releases">
     <img src="https://img.shields.io/badge/GitHub-Releases-24292F?style=for-the-badge&logo=github" alt="Lanzamientos en GitHub" />
@@ -131,20 +131,21 @@ El cliente nativo de Android abre tu servidor WebBooks en una app sin barras de 
 
 ### Versiones y Releases automáticos en GitHub
 
-Cada push a `main`/`master`, etiqueta `v*` o ejecución en **[Actions → Build Apps (Android & Windows) & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** incrementa automáticamente la versión (`v1.0.1`, `v1.0.2`, …), compila en paralelo un **`WebBooks.apk`** firmado y el ejecutable portable **`WebBooks.exe`** (+ sumas `.sha256`), y los publica juntos en un solo release en **[GitHub Releases](https://github.com/martingrigorev/webbooks/releases)**.
+Cada push a `main`/`master`, etiqueta `v*` o ejecución en **[Actions → Build Apps (Android & Windows) & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** incrementa automáticamente la versión (`v1.0.1`, `v1.0.2`, …), compila en paralelo un **`WebBooks.apk`** firmado, el instalador **`WebBooks-Setup.exe`** y el ejecutable portable **`WebBooks.exe`** (+ sumas `.sha256`), y los publica juntos en un solo release en **[GitHub Releases](https://github.com/martingrigorev/webbooks/releases)**.
 
-- **URL preconfigurada**: indica `server_url` en la ejecución manual o guarda `SERVER_URL` (y opcionalmente `APP_NAME`) en **Settings → Secrets and variables → Actions → Variables** (aplica a APK y EXE).
+- **URL preconfigurada**: indica `server_url` en la ejecución manual o guarda `SERVER_URL` (y opcionalmente `APP_NAME`) en **Settings → Secrets and variables → Actions → Variables** (aplica a Android y Windows).
 - **Firma constante para actualizaciones**: configura `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` en **Secrets**.
 
 ---
 
 ## Aplicación Windows EXE
 
-Cliente de escritorio portable para **Windows 10/11 (x64)** basado en Microsoft Edge WebView2 — se abre en una ventana limpia sin necesidad de instalación.
+Cliente de escritorio para **Windows 10/11 (x64)** basado en Microsoft Edge WebView2 — disponible como **instalador** y versión **portable**.
 
-> **[Descargar último WebBooks.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe)** · **[Todos los Releases](https://github.com/martingrigorev/webbooks/releases)**
+> **[Descargar instalador WebBooks-Setup.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks-Setup.exe)** · **[Portable WebBooks.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe)** · **[Todos los Releases](https://github.com/martingrigorev/webbooks/releases)**
 
-- **Portable y autónomo**: archivo `.exe` único (`.NET 8` integrado; usa el runtime Edge WebView2 de Windows).
+- **Instalador (`WebBooks-Setup.exe`)**: asistente multilingüe (ES / EN / RU), instalación sin permisos de administrador obligatorios, accesos directos en Menú Inicio y Escritorio (opcional), desinstalación limpia y actualización automática sobre la versión anterior.
+- **Portable (`WebBooks.exe`)**: archivo `.exe` único sin instalación (`.NET 8` integrado; usa el runtime Edge WebView2 de Windows).
 - **Sesión y ventana persistentes**: guarda servidor, sesión y tamaño/posición de ventana en `%LOCALAPPDATA%\WebBooks`.
 - **Sincronización y atajos**: sincroniza al recuperar el foco; `F5` / `Ctrl+R` recargar, `F11` pantalla completa, `Ctrl+Shift+S` cambiar servidor, `Alt+←/→` atrás/adelante (también en el menú contextual).
 - **Subidas y descargas**: sube libros, portadas y copias `.zip`, y guarda descargas en tu carpeta **Descargas**.

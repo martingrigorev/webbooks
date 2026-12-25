@@ -1,7 +1,11 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
@@ -11,6 +15,58 @@ namespace WebBooks;
 public partial class MainWindow : Window
 {
     private const string WebView2DownloadUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+
+    // Native DWM attributes for Windows 10/11 frame blending
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWA_CAPTION_COLOR = 35;
+    private const int DWMWA_TEXT_COLOR = 36;
+
+    // Win32 messages & monitor flags for exact maximized work-area sizing
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+
+    // Fallback observer injected into every loaded page so older servers also sync theme colors live
+    private const string ThemeBridgeScript = """
+        (function () {
+          if (window.__webbooksDesktopThemeBridge) return;
+          window.__webbooksDesktopThemeBridge = true;
+          let lastSig = '';
+          function sendTheme() {
+            try {
+              const bridge = window.chrome && window.chrome.webview;
+              if (!bridge || typeof bridge.postMessage !== 'function') return;
+              const root = document.documentElement;
+              if (!root) return;
+              const cs = getComputedStyle(root);
+              const meta = document.querySelector('meta[name="theme-color"]');
+              const metaColor = meta ? (meta.getAttribute('content') || '').trim() : '';
+              const bg = cs.getPropertyValue('--t-bg').trim() || metaColor || cs.backgroundColor || '';
+              const text = cs.getPropertyValue('--t-text').trim() || cs.color || '';
+              const border = cs.getPropertyValue('--t-border').trim() || '';
+              const isDark = root.classList.contains('dark') || (cs.colorScheme || '').includes('dark');
+              if (!bg) return;
+              const sig = bg + '|' + text + '|' + border + '|' + (isDark ? '1' : '0');
+              if (sig === lastSig) return;
+              lastSig = sig;
+              bridge.postMessage(JSON.stringify({ type: 'theme', bg, text, border, isDark }));
+            } catch {}
+          }
+          const schedule = () => requestAnimationFrame(sendTheme);
+          document.addEventListener('DOMContentLoaded', () => {
+            sendTheme();
+            try {
+              const obs = new MutationObserver(schedule);
+              obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+              if (document.head) {
+                obs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+              }
+            } catch {}
+          });
+          window.addEventListener('load', schedule);
+        })();
+        """;
 
     private readonly AppConfig _config;
     private readonly UiStrings _strings;
@@ -25,6 +81,11 @@ public partial class MainWindow : Window
     private ResizeMode _prevResizeMode;
     private DateTimeOffset _lastFocusSync = DateTimeOffset.MinValue;
 
+    private Color _currentBg;
+    private Color _currentText;
+    private Color _currentBorder;
+    private bool _currentIsDark;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -35,8 +96,9 @@ public partial class MainWindow : Window
         _defaultServerUrl = AppConfig.GetBuildMetadata("DefaultServerUrl", "");
 
         Title = _appDisplayName;
+        TitleBarText.Text = _appDisplayName;
         ApplyStrings();
-        ApplySystemThemeColors();
+        ApplyInitialTheme();
         RestoreWindowBounds();
     }
 
@@ -57,6 +119,10 @@ public partial class MainWindow : Window
         RuntimeTitleText.Text = _strings.MissingRuntimeTitle;
         RuntimeDescText.Text = _strings.MissingRuntimeDesc;
         DownloadRuntimeButton.Content = _strings.DownloadRuntime;
+
+        TitleRefreshButton.ToolTip = _strings.Reload;
+        TitleFullscreenButton.ToolTip = _strings.Fullscreen;
+        TitleServerButton.ToolTip = _strings.ChangeServer;
     }
 
     private bool IsSystemLightTheme()
@@ -75,60 +141,219 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplySystemThemeColors()
+    private void ApplyInitialTheme()
     {
+        if (TryParseCssColor(_config.LastBgColor, out var savedBg))
+        {
+            var isDark = _config.LastIsDark ?? IsColorDark(savedBg);
+            var text = TryParseCssColor(_config.LastTextColor, out var parsedText)
+                ? parsedText
+                : ColorFromHex(isDark ? "#F5F5F7" : "#18181B");
+            var border = TryParseCssColor(_config.LastBorderColor, out var parsedBorder)
+                ? BlendColor(savedBg, parsedBorder)
+                : DeriveBorderColor(savedBg, isDark);
+            ApplyTheme(savedBg, text, border, isDark, persist: false);
+            return;
+        }
+
         var light = IsSystemLightTheme();
-
-        var bg = BrushFromHex(light ? "#F4F3EF" : "#121212");
-        var cardBg = BrushFromHex(light ? "#FFFFFF" : "#1C1C1E");
-        var cardBorder = BrushFromHex(light ? "#E4E4E7" : "#2E2E32");
-        var textPrimary = BrushFromHex(light ? "#18181B" : "#F5F5F7");
-        var textMuted = BrushFromHex(light ? "#52525B" : "#A1A1AA");
-        var inputBg = BrushFromHex(light ? "#FAFAFA" : "#121212");
-        var inputBorder = BrushFromHex(light ? "#D4D4D8" : "#3F3F46");
-        var primaryBtnBg = BrushFromHex(light ? "#18181B" : "#F5F5F7");
-        var primaryBtnFg = BrushFromHex(light ? "#FFFFFF" : "#111111");
-
-        RootGrid.Background = bg;
-        SetupOverlay.Background = bg;
-        ErrorOverlay.Background = bg;
-        MissingRuntimeOverlay.Background = bg;
-
-        SetupCard.Background = cardBg;
-        SetupCard.BorderBrush = cardBorder;
-        ErrorCard.Background = cardBg;
-        ErrorCard.BorderBrush = cardBorder;
-        RuntimeCard.Background = cardBg;
-        RuntimeCard.BorderBrush = cardBorder;
-
-        SetupTitleText.Foreground = textPrimary;
-        SetupDescText.Foreground = textMuted;
-        ErrorTitleText.Foreground = textPrimary;
-        ErrorDescText.Foreground = textMuted;
-        RuntimeTitleText.Foreground = textPrimary;
-        RuntimeDescText.Foreground = textMuted;
-
-        ServerUrlInput.Background = inputBg;
-        ServerUrlInput.BorderBrush = inputBorder;
-        ServerUrlInput.Foreground = textPrimary;
-        ServerUrlInput.CaretBrush = textPrimary;
-
-        CancelSetupButton.BorderBrush = inputBorder;
-        CancelSetupButton.Foreground = textPrimary;
-        ErrorChangeServerButton.BorderBrush = inputBorder;
-        ErrorChangeServerButton.Foreground = textPrimary;
-
-        ConnectButton.Background = primaryBtnBg;
-        ConnectButton.Foreground = primaryBtnFg;
-        RetryButton.Background = primaryBtnBg;
-        RetryButton.Foreground = primaryBtnFg;
-        DownloadRuntimeButton.Background = primaryBtnBg;
-        DownloadRuntimeButton.Foreground = primaryBtnFg;
+        var bg = ColorFromHex(light ? "#FAFAFA" : "#121212");
+        var fg = ColorFromHex(light ? "#18181B" : "#F5F5F7");
+        var bd = DeriveBorderColor(bg, !light);
+        ApplyTheme(bg, fg, bd, !light, persist: false);
     }
 
-    private static SolidColorBrush BrushFromHex(string hex)
+    private void ApplyTheme(Color bg, Color text, Color border, bool isDark, bool persist)
     {
-        return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        _currentBg = Color.FromRgb(bg.R, bg.G, bg.B);
+        _currentText = Color.FromRgb(text.R, text.G, text.B);
+        _currentBorder = Color.FromRgb(border.R, border.G, border.B);
+        _currentIsDark = isDark;
+
+        var bgBrush = new SolidColorBrush(_currentBg);
+        var textBrush = new SolidColorBrush(_currentText);
+        var borderBrush = new SolidColorBrush(_currentBorder);
+        var cardBg = new SolidColorBrush(ShiftColor(_currentBg, isDark ? 12 : 8));
+        var inputBg = new SolidColorBrush(ShiftColor(_currentBg, isDark ? -6 : -4));
+        var mutedText = new SolidColorBrush(LerpColor(_currentText, _currentBg, 0.42));
+
+        var hoverColor = isDark
+            ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0x16, 0x00, 0x00, 0x00);
+        var pressedColor = isDark
+            ? Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0x28, 0x00, 0x00, 0x00);
+
+        Resources["TitleBarForegroundBrush"] = textBrush;
+        Resources["TitleBarHoverBrush"] = new SolidColorBrush(hoverColor);
+        Resources["TitleBarPressedBrush"] = new SolidColorBrush(pressedColor);
+
+        // Seamless window backdrop, outer border & custom title bar
+        Background = bgBrush;
+        OuterFrameBorder.Background = bgBrush;
+        OuterFrameBorder.BorderBrush = WindowState == WindowState.Maximized || _isFullscreen
+            ? bgBrush
+            : borderBrush;
+
+        RootGrid.Background = bgBrush;
+        TitleBarBorder.Background = bgBrush;
+        TitleBarHairline.Fill = new SolidColorBrush(LerpColor(_currentBg, _currentBorder, 0.65));
+
+        TitleBarText.Foreground = textBrush;
+
+        // Setup, Error & Missing Runtime overlays follow the exact same theme
+        SetupOverlay.Background = bgBrush;
+        ErrorOverlay.Background = bgBrush;
+        MissingRuntimeOverlay.Background = bgBrush;
+
+        SetupCard.Background = cardBg;
+        SetupCard.BorderBrush = borderBrush;
+        ErrorCard.Background = cardBg;
+        ErrorCard.BorderBrush = borderBrush;
+        RuntimeCard.Background = cardBg;
+        RuntimeCard.BorderBrush = borderBrush;
+
+        SetupTitleText.Foreground = textBrush;
+        SetupDescText.Foreground = mutedText;
+        SetupHintText.Foreground = mutedText;
+        ShortcutsHintText.Foreground = mutedText;
+        ErrorTitleText.Foreground = textBrush;
+        ErrorDescText.Foreground = mutedText;
+        ErrorUrlText.Foreground = mutedText;
+        RuntimeTitleText.Foreground = textBrush;
+        RuntimeDescText.Foreground = mutedText;
+
+        ServerUrlInput.Background = inputBg;
+        ServerUrlInput.BorderBrush = borderBrush;
+        ServerUrlInput.Foreground = textBrush;
+        ServerUrlInput.CaretBrush = textBrush;
+
+        CancelSetupButton.BorderBrush = borderBrush;
+        CancelSetupButton.Foreground = textBrush;
+        ErrorChangeServerButton.BorderBrush = borderBrush;
+        ErrorChangeServerButton.Foreground = textBrush;
+
+        ConnectButton.Background = textBrush;
+        ConnectButton.Foreground = bgBrush;
+        RetryButton.Background = textBrush;
+        RetryButton.Foreground = bgBrush;
+        DownloadRuntimeButton.Background = textBrush;
+        DownloadRuntimeButton.Foreground = bgBrush;
+
+        // Match WebView2 background to avoid white flashes on resize or load
+        try
+        {
+            Browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, _currentBg.R, _currentBg.G, _currentBg.B);
+        }
+        catch
+        {
+            // Safe ignore before control handle exists
+        }
+
+        ApplyNativeDwmTheme();
+
+        if (persist)
+        {
+            _config.LastBgColor = ToHex(_currentBg);
+            _config.LastTextColor = ToHex(_currentText);
+            _config.LastBorderColor = ToHex(_currentBorder);
+            _config.LastIsDark = _currentIsDark;
+            _config.Save();
+        }
+    }
+
+    private void ApplyNativeDwmTheme()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            var darkVal = _currentIsDark ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkVal, sizeof(int));
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref darkVal, sizeof(int));
+
+            var captionRef = ToColorRef(_currentBg);
+            var textRef = ToColorRef(_currentText);
+            var borderRef = ToColorRef(_currentBorder);
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionRef, sizeof(int));
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref textRef, sizeof(int));
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderRef, sizeof(int));
+        }
+        catch
+        {
+            // Ignore unsupported DWM attributes on older Windows builds
+        }
+    }
+
+    private void Window_SourceInitialized(object? sender, EventArgs e)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            var source = HwndSource.FromHwnd(hwnd);
+            source?.AddHook(WindowProc);
+            ApplyNativeDwmTheme();
+        }
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_GETMINMAXINFO && !_isFullscreen)
+        {
+            var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (monitor != IntPtr.Zero)
+            {
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(monitor, ref info))
+                {
+                    var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+                    var work = info.rcWork;
+                    var mon = info.rcMonitor;
+                    mmi.ptMaxPosition.x = Math.Abs(work.left - mon.left);
+                    mmi.ptMaxPosition.y = Math.Abs(work.top - mon.top);
+                    mmi.ptMaxSize.x = Math.Abs(work.right - work.left);
+                    mmi.ptMaxSize.y = Math.Abs(work.bottom - work.top);
+                    Marshal.StructureToPtr(mmi, lParam, true);
+                    handled = true;
+                }
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        UpdateChromeForWindowState();
+    }
+
+    private void UpdateChromeForWindowState()
+    {
+        if (_isFullscreen)
+        {
+            TitleBarBorder.Visibility = Visibility.Collapsed;
+            OuterFrameBorder.BorderThickness = new Thickness(0);
+            TitleFullscreenButton.Content = "\uE73F";
+            return;
+        }
+
+        TitleBarBorder.Visibility = Visibility.Visible;
+        TitleFullscreenButton.Content = "\uE740";
+
+        if (WindowState == WindowState.Maximized)
+        {
+            MaxRestoreButton.Content = "\uE923";
+            OuterFrameBorder.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            MaxRestoreButton.Content = "\uE922";
+            OuterFrameBorder.BorderThickness = new Thickness(1);
+            OuterFrameBorder.BorderBrush = new SolidColorBrush(_currentBorder);
+        }
     }
 
     private void RestoreWindowBounds()
@@ -158,6 +383,7 @@ public partial class MainWindow : Window
         {
             WindowState = WindowState.Maximized;
         }
+        UpdateChromeForWindowState();
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -214,10 +440,15 @@ public partial class MainWindow : Window
             settings.IsZoomControlEnabled = true;
             settings.IsSwipeNavigationEnabled = false;
 
+            Browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, _currentBg.R, _currentBg.G, _currentBg.B);
+
             Browser.CoreWebView2.NavigationCompleted += CoreWebView2_NavigationCompleted;
             Browser.CoreWebView2.NewWindowRequested += CoreWebView2_NewWindowRequested;
             Browser.CoreWebView2.ContextMenuRequested += CoreWebView2_ContextMenuRequested;
             Browser.CoreWebView2.DocumentTitleChanged += CoreWebView2_DocumentTitleChanged;
+            Browser.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
+
+            await Browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(ThemeBridgeScript);
 
             _webViewReady = true;
             return true;
@@ -231,6 +462,61 @@ public partial class MainWindow : Window
         {
             ShowErrorOverlay(_config.ServerUrl ?? "");
             return false;
+        }
+    }
+
+    private void CoreWebView2_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string? raw = null;
+        try
+        {
+            raw = e.TryGetWebMessageAsString();
+        }
+        catch
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var typeProp) || typeProp.GetString() != "theme")
+            {
+                return;
+            }
+
+            var bgStr = root.TryGetProperty("bg", out var bgProp) ? bgProp.GetString() : null;
+            if (!TryParseCssColor(bgStr, out var bg))
+            {
+                return;
+            }
+
+            var isDark = root.TryGetProperty("isDark", out var darkProp) &&
+                         (darkProp.ValueKind == JsonValueKind.True || darkProp.ValueKind == JsonValueKind.False)
+                ? darkProp.GetBoolean()
+                : IsColorDark(bg);
+
+            var textStr = root.TryGetProperty("text", out var textProp) ? textProp.GetString() : null;
+            var text = TryParseCssColor(textStr, out var parsedText)
+                ? parsedText
+                : ColorFromHex(isDark ? "#F5F5F7" : "#18181B");
+
+            var borderStr = root.TryGetProperty("border", out var borderProp) ? borderProp.GetString() : null;
+            var border = TryParseCssColor(borderStr, out var parsedBorder)
+                ? BlendColor(bg, parsedBorder)
+                : DeriveBorderColor(bg, isDark);
+
+            Dispatcher.BeginInvoke(() => ApplyTheme(bg, text, border, isDark, persist: true));
+        }
+        catch
+        {
+            // Ignore malformed messages from page scripts
         }
     }
 
@@ -323,7 +609,9 @@ public partial class MainWindow : Window
     private void CoreWebView2_DocumentTitleChanged(object? sender, object e)
     {
         var docTitle = Browser.CoreWebView2.DocumentTitle;
-        Title = string.IsNullOrWhiteSpace(docTitle) ? _appDisplayName : docTitle;
+        var resolved = string.IsNullOrWhiteSpace(docTitle) ? _appDisplayName : docTitle;
+        Title = resolved;
+        TitleBarText.Text = resolved;
     }
 
     private void ShowSetupOverlay(string prefillUrl, bool allowCancel)
@@ -419,6 +707,45 @@ public partial class MainWindow : Window
         OpenExternalUrl(WebView2DownloadUrl);
     }
 
+    // Custom title bar buttons
+    private void TitleRefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_webViewReady)
+        {
+            Browser.CoreWebView2.Reload();
+        }
+    }
+
+    private void TitleFullscreenButton_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleFullscreen();
+    }
+
+    private void TitleServerButton_Click(object sender, RoutedEventArgs e)
+    {
+        ShowSetupOverlay(_config.ServerUrl ?? "", allowCancel: _hasConnectedServer);
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void MaxRestoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isFullscreen)
+        {
+            ToggleFullscreen();
+            return;
+        }
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
     private void ToggleFullscreen()
     {
         if (!_isFullscreen)
@@ -427,6 +754,7 @@ public partial class MainWindow : Window
             _prevWindowState = WindowState;
             _prevResizeMode = ResizeMode;
 
+            _isFullscreen = true;
             if (WindowState == WindowState.Maximized)
             {
                 WindowState = WindowState.Normal;
@@ -434,15 +762,15 @@ public partial class MainWindow : Window
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             WindowState = WindowState.Maximized;
-            _isFullscreen = true;
         }
         else
         {
+            _isFullscreen = false;
             WindowStyle = _prevWindowStyle;
             ResizeMode = _prevResizeMode;
             WindowState = _prevWindowState;
-            _isFullscreen = false;
         }
+        UpdateChromeForWindowState();
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -554,5 +882,155 @@ public partial class MainWindow : Window
         {
             // Ignore failed browser launch
         }
+    }
+
+    // Color parsing & blending helpers
+    private static bool TryParseCssColor(string? raw, out Color color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var s = raw.Trim();
+        if (s.StartsWith('#'))
+        {
+            var hex = s[1..];
+            if (hex.Length == 3)
+            {
+                hex = $"{hex[0]}{hex[0]}{hex[1]}{hex[1]}{hex[2]}{hex[2]}";
+            }
+            if (hex.Length == 6 &&
+                byte.TryParse(hex[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+                byte.TryParse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+                byte.TryParse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+            {
+                color = Color.FromRgb(r, g, b);
+                return true;
+            }
+            if (hex.Length == 8 &&
+                byte.TryParse(hex[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r8) &&
+                byte.TryParse(hex[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g8) &&
+                byte.TryParse(hex[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b8) &&
+                byte.TryParse(hex[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var a8))
+            {
+                color = Color.FromArgb(a8, r8, g8, b8);
+                return true;
+            }
+            return false;
+        }
+
+        if (s.StartsWith("rgb", StringComparison.OrdinalIgnoreCase))
+        {
+            var open = s.IndexOf('(');
+            var close = s.IndexOf(')');
+            if (open >= 0 && close > open)
+            {
+                var parts = s[(open + 1)..close]
+                    .Split(new[] { ',', '/', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 3 &&
+                    double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var rd) &&
+                    double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var gd) &&
+                    double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var bd))
+                {
+                    byte a = 255;
+                    if (parts.Length >= 4 &&
+                        double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var ad))
+                    {
+                        a = ClampByte(ad <= 1.0 ? ad * 255.0 : ad);
+                    }
+                    color = Color.FromArgb(a, ClampByte(rd), ClampByte(gd), ClampByte(bd));
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static byte ClampByte(double value) => (byte)Math.Max(0, Math.Min(255, Math.Round(value)));
+
+    private static Color ColorFromHex(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+
+    private static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    private static int ToColorRef(Color c) => (c.B << 16) | (c.G << 8) | c.R;
+
+    private static bool IsColorDark(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) < 135.0;
+
+    private static Color BlendColor(Color backdrop, Color overlay)
+    {
+        if (overlay.A >= 255) return Color.FromRgb(overlay.R, overlay.G, overlay.B);
+        var a = overlay.A / 255.0;
+        var r = backdrop.R * (1 - a) + overlay.R * a;
+        var g = backdrop.G * (1 - a) + overlay.G * a;
+        var b = backdrop.B * (1 - a) + overlay.B * a;
+        return Color.FromRgb(ClampByte(r), ClampByte(g), ClampByte(b));
+    }
+
+    private static Color LerpColor(Color from, Color to, double t)
+    {
+        return Color.FromRgb(
+            ClampByte(from.R + (to.R - from.R) * t),
+            ClampByte(from.G + (to.G - from.G) * t),
+            ClampByte(from.B + (to.B - from.B) * t));
+    }
+
+    private static Color ShiftColor(Color c, int delta)
+    {
+        return Color.FromRgb(
+            ClampByte(c.R + delta),
+            ClampByte(c.G + delta),
+            ClampByte(c.B + delta));
+    }
+
+    private static Color DeriveBorderColor(Color bg, bool isDark)
+    {
+        return ShiftColor(bg, isDark ? 24 : -22);
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int x;
+        public int y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int left;
+        public int top;
+        public int right;
+        public int bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public int dwFlags;
     }
 }

@@ -18,8 +18,8 @@
   <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.apk">
     <img src="https://img.shields.io/badge/Скачать_APK-WebBooks.apk-111111?style=for-the-badge&logo=android&logoColor=3DDC84" alt="Скачать Android APK" />
   </a>
-  <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe">
-    <img src="https://img.shields.io/badge/Скачать_Windows-WebBooks.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать Windows EXE" />
+  <a href="https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks-Setup.exe">
+    <img src="https://img.shields.io/badge/Скачать_Windows-WebBooks--Setup.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать установщик Windows" />
   </a>
   <a href="https://github.com/martingrigorev/webbooks/releases">
     <img src="https://img.shields.io/badge/GitHub-Релизы-24292F?style=for-the-badge&logo=github" alt="Релизы на GitHub" />
@@ -131,20 +131,21 @@
 
 ### Авторелизы и версионирование на GitHub
 
-При каждом пуше в `main`/`master`, теге `v*` или ручном запуске **[Actions → Build Apps (Android & Windows) & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** автоматически создаётся новая инкрементальная версия (`v1.0.1`, `v1.0.2`, …), параллельно собираются подписанный **`WebBooks.apk`** и портативный **`WebBooks.exe`** (вместе с файлами `.sha256`), и оба файла сразу публикуются в одном релизе в разделе **[Releases](https://github.com/martingrigorev/webbooks/releases)**.
+При каждом пуше в `main`/`master`, теге `v*` или ручном запуске **[Actions → Build Apps (Android & Windows) & Auto-Release](https://github.com/martingrigorev/webbooks/actions/workflows/build-apk.yml)** автоматически создаётся новая инкрементальная версия (`v1.0.1`, `v1.0.2`, …), параллельно собираются подписанный **`WebBooks.apk`**, установщик **`WebBooks-Setup.exe`** и портативный **`WebBooks.exe`** (вместе с файлами `.sha256`), и все файлы сразу публикуются в одном релизе в разделе **[Releases](https://github.com/martingrigorev/webbooks/releases)**.
 
-- **Адрес сервера по умолчанию**: укажите `server_url` при ручном запуске workflow или сохраните переменную `SERVER_URL` (и опционально `APP_NAME`) в **Settings → Secrets and variables → Actions → Variables** — адрес автоматически вошьётся и в APK, и в EXE.
+- **Адрес сервера по умолчанию**: укажите `server_url` при ручном запуске workflow или сохраните переменную `SERVER_URL` (и опционально `APP_NAME`) в **Settings → Secrets and variables → Actions → Variables** — адрес автоматически вошьётся и в APK, и в Windows-клиент.
 - **Единый ключ подписи для обновлений**: добавьте секреты `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` в **Repository Secrets**, чтобы новые релизы ставились поверх старой версии.
 
 ---
 
 ## Приложение Windows EXE
 
-Портативный настольный клиент для **Windows 10/11 (x64)** на базе Microsoft Edge WebView2 — открывается как отдельное приложение без установки и без рамок браузера.
+Настольный клиент для **Windows 10/11 (x64)** на базе Microsoft Edge WebView2 — доступен в виде **установщика** и **портативной версии**.
 
-> **[Скачать актуальный WebBooks.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe)** · **[Все релизы на GitHub](https://github.com/martingrigorev/webbooks/releases)**
+> **[Скачать установщик WebBooks-Setup.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks-Setup.exe)** · **[Портативный WebBooks.exe](https://github.com/martingrigorev/webbooks/releases/latest/download/WebBooks.exe)** · **[Все релизы на GitHub](https://github.com/martingrigorev/webbooks/releases)**
 
-- **Без установки**: один автономный `.exe`-файл (`.NET` уже встроен внутрь, нужен только стандартный Microsoft Edge WebView2 Runtime, предустановленный в Windows 10/11).
+- **Установщик (`WebBooks-Setup.exe`)**: мультиязычный мастер (RU / EN / ES), установка без обязательных прав администратора, ярлык в меню «Пуск» и на рабочем столе (по желанию), чистое удаление и обновление поверх старой версии.
+- **Портативный (`WebBooks.exe`)**: один автономный `.exe`-файл без установки (`.NET 8` уже встроен внутрь, нужен только стандартный Microsoft Edge WebView2 Runtime, предустановленный в Windows 10/11).
 - **Память сессии и окна**: сохраняет адрес сервера, вход, положение и размер окна в `%LOCALAPPDATA%\WebBooks`.
 - **Автосинхронизация и удобные клавиши**: обновляет прогресс при возврате фокуса в окно; `F5` / `Ctrl+R` — обновить, `F11` — полный экран, `Ctrl+Shift+S` — сменить сервер, `Alt+←/→` — назад/вперёд (также доступно в контекстном меню по правому клику).
 - **Файлы и загрузки**: загрузка книг/обложек/бэкапов с ПК и сохранение скачанных файлов в стандартную папку **Загрузки**.

@@ -8,201 +8,368 @@
         Height="820"
         MinWidth="420"
         MinHeight="480"
+        WindowStyle="SingleBorderWindow"
         WindowStartupLocation="CenterScreen"
+        Background="#121212"
         PreviewKeyDown="Window_PreviewKeyDown"
         Loaded="Window_Loaded"
         Closing="Window_Closing"
-        Activated="Window_Activated">
-    <Grid x:Name="RootGrid" Background="#121212">
-        <!-- Main WebView2 surface -->
-        <wv2:WebView2 x:Name="Browser" Visibility="Collapsed" />
+        Activated="Window_Activated"
+        StateChanged="Window_StateChanged"
+        SourceInitialized="Window_SourceInitialized">
 
-        <!-- Server setup / Change server overlay -->
-        <Border x:Name="SetupOverlay" Visibility="Collapsed" Background="#121212" Padding="24">
-            <Border x:Name="SetupCard"
-                    MaxWidth="460"
-                    VerticalAlignment="Center"
-                    HorizontalAlignment="Center"
-                    CornerRadius="16"
-                    Padding="32"
-                    BorderThickness="1"
-                    Background="#1C1C1E"
-                    BorderBrush="#2E2E32">
-                <StackPanel>
-                    <Image Source="WebBooks.ico"
-                           Width="56"
-                           Height="56"
-                           HorizontalAlignment="Left"
-                           Margin="0,0,0,18"
-                           RenderOptions.BitmapScalingMode="HighQuality" />
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="34"
+                      CornerRadius="0"
+                      GlassFrameThickness="0,0,0,1"
+                      ResizeBorderThickness="5"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
 
-                    <TextBlock x:Name="SetupTitleText"
-                               FontSize="22"
-                               FontWeight="SemiBold"
-                               Foreground="#F5F5F7"
-                               TextWrapping="Wrap" />
+    <Window.Resources>
+        <SolidColorBrush x:Key="TitleBarForegroundBrush" Color="#F5F5F7" />
+        <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#1AFFFFFF" />
+        <SolidColorBrush x:Key="TitleBarPressedBrush" Color="#2EFFFFFF" />
 
-                    <TextBlock x:Name="SetupDescText"
-                               FontSize="13.5"
-                               Foreground="#A1A1AA"
-                               Margin="0,8,0,20"
-                               TextWrapping="Wrap"
-                               LineHeight="20" />
+        <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TitleBarForegroundBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              SnapsToDevicePixels="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TitleBarHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TitleBarPressedBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-                    <TextBox x:Name="ServerUrlInput"
-                             FontSize="14"
-                             Padding="12,10"
-                             Foreground="#F5F5F7"
-                             CaretBrush="#F5F5F7"
-                             Background="#121212"
-                             BorderBrush="#3F3F46"
-                             BorderThickness="1"
-                             KeyDown="ServerUrlInput_KeyDown" />
+        <Style x:Key="TitleBarToolButtonStyle" TargetType="Button" BasedOn="{StaticResource TitleBarButtonStyle}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Opacity" Value="0.72" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
 
-                    <TextBlock x:Name="SetupHintText"
-                               FontSize="11.5"
-                               Foreground="#71717A"
-                               Margin="0,8,0,0"
-                               TextWrapping="Wrap" />
+        <Style x:Key="TitleBarCloseButtonStyle" TargetType="Button" BasedOn="{StaticResource TitleBarButtonStyle}">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter x:Name="Cp"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              SnapsToDevicePixels="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E81123" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#C50F1F" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
 
-                    <TextBlock x:Name="SetupErrorText"
-                               FontSize="12.5"
-                               Foreground="#F87171"
-                               Margin="0,10,0,0"
-                               Visibility="Collapsed"
-                               TextWrapping="Wrap" />
+    <Border x:Name="OuterFrameBorder" BorderThickness="1" BorderBrush="#121212" Background="#121212">
+        <Grid x:Name="RootGrid" Background="#121212">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,22,0,0">
-                        <Button x:Name="CancelSetupButton"
-                                Padding="16,9"
-                                Margin="0,0,10,0"
-                                FontSize="13"
-                                Cursor="Hand"
-                                Visibility="Collapsed"
-                                Background="Transparent"
-                                Foreground="#D4D4D8"
-                                BorderBrush="#3F3F46"
-                                BorderThickness="1"
-                                Click="CancelSetupButton_Click" />
+            <!-- Seamless theme-matched custom title bar -->
+            <Border x:Name="TitleBarBorder"
+                    Grid.Row="0"
+                    Height="34"
+                    Background="#121212">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                        <Button x:Name="ConnectButton"
-                                Padding="22,9"
-                                FontSize="13"
-                                FontWeight="SemiBold"
-                                Cursor="Hand"
-                                Background="#F5F5F7"
-                                Foreground="#111111"
-                                BorderThickness="0"
-                                Click="ConnectButton_Click" />
+                    <!-- Left: icon + document title (drag area) -->
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Margin="12,0,8,0">
+                        <Image Source="WebBooks.ico"
+                               Width="16"
+                               Height="16"
+                               Margin="0,0,8,0"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock x:Name="TitleBarText"
+                                   Text="WebBooks"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="#F5F5F7"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
-                    <TextBlock x:Name="ShortcutsHintText"
-                               FontSize="11"
-                               Foreground="#71717A"
-                               Margin="0,20,0,0"
-                               TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-        </Border>
+                    <!-- Right: utility + window caption buttons -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="TitleRefreshButton"
+                                Content="&#xE72C;"
+                                Style="{StaticResource TitleBarToolButtonStyle}"
+                                Click="TitleRefreshButton_Click" />
+                        <Button x:Name="TitleFullscreenButton"
+                                Content="&#xE740;"
+                                Style="{StaticResource TitleBarToolButtonStyle}"
+                                Click="TitleFullscreenButton_Click" />
+                        <Button x:Name="TitleServerButton"
+                                Content="&#xE713;"
+                                Style="{StaticResource TitleBarToolButtonStyle}"
+                                Click="TitleServerButton_Click" />
 
-        <!-- Connection error overlay -->
-        <Border x:Name="ErrorOverlay" Visibility="Collapsed" Background="#121212" Padding="24">
-            <Border x:Name="ErrorCard"
-                    MaxWidth="440"
-                    VerticalAlignment="Center"
-                    HorizontalAlignment="Center"
-                    CornerRadius="16"
-                    Padding="32"
-                    BorderThickness="1"
-                    Background="#1C1C1E"
-                    BorderBrush="#2E2E32">
-                <StackPanel>
-                    <TextBlock x:Name="ErrorTitleText"
-                               FontSize="20"
-                               FontWeight="SemiBold"
-                               Foreground="#F5F5F7"
-                               TextWrapping="Wrap" />
-
-                    <TextBlock x:Name="ErrorDescText"
-                               FontSize="13.5"
-                               Foreground="#A1A1AA"
-                               Margin="0,8,0,6"
-                               TextWrapping="Wrap"
-                               LineHeight="20" />
-
-                    <TextBlock x:Name="ErrorUrlText"
-                               FontSize="12"
-                               FontFamily="Consolas"
-                               Foreground="#71717A"
-                               TextWrapping="Wrap" />
-
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,22,0,0">
-                        <Button x:Name="ErrorChangeServerButton"
-                                Padding="16,9"
-                                Margin="0,0,10,0"
-                                FontSize="13"
-                                Cursor="Hand"
-                                Background="Transparent"
-                                Foreground="#D4D4D8"
-                                BorderBrush="#3F3F46"
-                                BorderThickness="1"
-                                Click="ErrorChangeServerButton_Click" />
-
-                        <Button x:Name="RetryButton"
-                                Padding="22,9"
-                                FontSize="13"
-                                FontWeight="SemiBold"
-                                Cursor="Hand"
-                                Background="#F5F5F7"
-                                Foreground="#111111"
-                                BorderThickness="0"
-                                Click="RetryButton_Click" />
+                        <Button x:Name="MinimizeButton"
+                                Content="&#xE921;"
+                                Style="{StaticResource TitleBarButtonStyle}"
+                                Click="MinimizeButton_Click" />
+                        <Button x:Name="MaxRestoreButton"
+                                Content="&#xE922;"
+                                Style="{StaticResource TitleBarButtonStyle}"
+                                Click="MaxRestoreButton_Click" />
+                        <Button x:Name="CloseButton"
+                                Content="&#xE8BB;"
+                                Style="{StaticResource TitleBarCloseButtonStyle}"
+                                Click="CloseButton_Click" />
                     </StackPanel>
-                </StackPanel>
+
+                    <!-- Subtle hairline bottom divider that matches active theme -->
+                    <Rectangle x:Name="TitleBarHairline"
+                               Grid.ColumnSpan="2"
+                               Height="1"
+                               VerticalAlignment="Bottom"
+                               Fill="#1FFFFFFF"
+                               IsHitTestVisible="False" />
+                </Grid>
             </Border>
-        </Border>
 
-        <!-- Missing WebView2 Runtime overlay -->
-        <Border x:Name="MissingRuntimeOverlay" Visibility="Collapsed" Background="#121212" Padding="24">
-            <Border x:Name="RuntimeCard"
-                    MaxWidth="460"
-                    VerticalAlignment="Center"
-                    HorizontalAlignment="Center"
-                    CornerRadius="16"
-                    Padding="32"
-                    BorderThickness="1"
-                    Background="#1C1C1E"
-                    BorderBrush="#2E2E32">
-                <StackPanel>
-                    <TextBlock x:Name="RuntimeTitleText"
-                               FontSize="20"
-                               FontWeight="SemiBold"
-                               Foreground="#F5F5F7"
-                               TextWrapping="Wrap" />
+            <!-- Content area -->
+            <Grid Grid.Row="1">
+                <!-- Main WebView2 surface -->
+                <wv2:WebView2 x:Name="Browser" Visibility="Collapsed" />
 
-                    <TextBlock x:Name="RuntimeDescText"
-                               FontSize="13.5"
-                               Foreground="#A1A1AA"
-                               Margin="0,10,0,22"
-                               TextWrapping="Wrap"
-                               LineHeight="20" />
+                <!-- Server setup / Change server overlay -->
+                <Border x:Name="SetupOverlay" Visibility="Collapsed" Background="#121212" Padding="24">
+                    <Border x:Name="SetupCard"
+                            MaxWidth="460"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            CornerRadius="16"
+                            Padding="32"
+                            BorderThickness="1"
+                            Background="#1C1C1E"
+                            BorderBrush="#2E2E32">
+                        <StackPanel>
+                            <Image Source="WebBooks.ico"
+                                   Width="56"
+                                   Height="56"
+                                   HorizontalAlignment="Left"
+                                   Margin="0,0,0,18"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
 
-                    <Button x:Name="DownloadRuntimeButton"
-                            HorizontalAlignment="Right"
-                            Padding="20,10"
-                            FontSize="13"
-                            FontWeight="SemiBold"
-                            Cursor="Hand"
-                            Background="#F5F5F7"
-                            Foreground="#111111"
-                            BorderThickness="0"
-                            Click="DownloadRuntimeButton_Click" />
-                </StackPanel>
-            </Border>
-        </Border>
-    </Grid>
+                            <TextBlock x:Name="SetupTitleText"
+                                       FontSize="22"
+                                       FontWeight="SemiBold"
+                                       Foreground="#F5F5F7"
+                                       TextWrapping="Wrap" />
+
+                            <TextBlock x:Name="SetupDescText"
+                                       FontSize="13.5"
+                                       Foreground="#A1A1AA"
+                                       Margin="0,8,0,20"
+                                       TextWrapping="Wrap"
+                                       LineHeight="20" />
+
+                            <TextBox x:Name="ServerUrlInput"
+                                     FontSize="14"
+                                     Padding="12,10"
+                                     Foreground="#F5F5F7"
+                                     CaretBrush="#F5F5F7"
+                                     Background="#121212"
+                                     BorderBrush="#3F3F46"
+                                     BorderThickness="1"
+                                     KeyDown="ServerUrlInput_KeyDown" />
+
+                            <TextBlock x:Name="SetupHintText"
+                                       FontSize="11.5"
+                                       Foreground="#71717A"
+                                       Margin="0,8,0,0"
+                                       TextWrapping="Wrap" />
+
+                            <TextBlock x:Name="SetupErrorText"
+                                       FontSize="12.5"
+                                       Foreground="#F87171"
+                                       Margin="0,10,0,0"
+                                       Visibility="Collapsed"
+                                       TextWrapping="Wrap" />
+
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Right"
+                                        Margin="0,22,0,0">
+                                <Button x:Name="CancelSetupButton"
+                                        Padding="16,9"
+                                        Margin="0,0,10,0"
+                                        FontSize="13"
+                                        Cursor="Hand"
+                                        Visibility="Collapsed"
+                                        Background="Transparent"
+                                        Foreground="#D4D4D8"
+                                        BorderBrush="#3F3F46"
+                                        BorderThickness="1"
+                                        Click="CancelSetupButton_Click" />
+
+                                <Button x:Name="ConnectButton"
+                                        Padding="22,9"
+                                        FontSize="13"
+                                        FontWeight="SemiBold"
+                                        Cursor="Hand"
+                                        Background="#F5F5F7"
+                                        Foreground="#111111"
+                                        BorderThickness="0"
+                                        Click="ConnectButton_Click" />
+                            </StackPanel>
+
+                            <TextBlock x:Name="ShortcutsHintText"
+                                       FontSize="11"
+                                       Foreground="#71717A"
+                                       Margin="0,20,0,0"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </Border>
+
+                <!-- Connection error overlay -->
+                <Border x:Name="ErrorOverlay" Visibility="Collapsed" Background="#121212" Padding="24">
+                    <Border x:Name="ErrorCard"
+                            MaxWidth="440"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            CornerRadius="16"
+                            Padding="32"
+                            BorderThickness="1"
+                            Background="#1C1C1E"
+                            BorderBrush="#2E2E32">
+                        <StackPanel>
+                            <TextBlock x:Name="ErrorTitleText"
+                                       FontSize="20"
+                                       FontWeight="SemiBold"
+                                       Foreground="#F5F5F7"
+                                       TextWrapping="Wrap" />
+
+                            <TextBlock x:Name="ErrorDescText"
+                                       FontSize="13.5"
+                                       Foreground="#A1A1AA"
+                                       Margin="0,8,0,6"
+                                       TextWrapping="Wrap"
+                                       LineHeight="20" />
+
+                            <TextBlock x:Name="ErrorUrlText"
+                                       FontSize="12"
+                                       FontFamily="Consolas"
+                                       Foreground="#71717A"
+                                       TextWrapping="Wrap" />
+
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Right"
+                                        Margin="0,22,0,0">
+                                <Button x:Name="ErrorChangeServerButton"
+                                        Padding="16,9"
+                                        Margin="0,0,10,0"
+                                        FontSize="13"
+                                        Cursor="Hand"
+                                        Background="Transparent"
+                                        Foreground="#D4D4D8"
+                                        BorderBrush="#3F3F46"
+                                        BorderThickness="1"
+                                        Click="ErrorChangeServerButton_Click" />
+
+                                <Button x:Name="RetryButton"
+                                        Padding="22,9"
+                                        FontSize="13"
+                                        FontWeight="SemiBold"
+                                        Cursor="Hand"
+                                        Background="#F5F5F7"
+                                        Foreground="#111111"
+                                        BorderThickness="0"
+                                        Click="RetryButton_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Border>
+
+                <!-- Missing WebView2 Runtime overlay -->
+                <Border x:Name="MissingRuntimeOverlay" Visibility="Collapsed" Background="#121212" Padding="24">
+                    <Border x:Name="RuntimeCard"
+                            MaxWidth="460"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            CornerRadius="16"
+                            Padding="32"
+                            BorderThickness="1"
+                            Background="#1C1C1E"
+                            BorderBrush="#2E2E32">
+                        <StackPanel>
+                            <TextBlock x:Name="RuntimeTitleText"
+                                       FontSize="20"
+                                       FontWeight="SemiBold"
+                                       Foreground="#F5F5F7"
+                                       TextWrapping="Wrap" />
+
+                            <TextBlock x:Name="RuntimeDescText"
+                                       FontSize="13.5"
+                                       Foreground="#A1A1AA"
+                                       Margin="0,10,0,22"
+                                       TextWrapping="Wrap"
+                                       LineHeight="20" />
+
+                            <Button x:Name="DownloadRuntimeButton"
+                                    HorizontalAlignment="Right"
+                                    Padding="20,10"
+                                    FontSize="13"
+                                    FontWeight="SemiBold"
+                                    Cursor="Hand"
+                                    Background="#F5F5F7"
+                                    Foreground="#111111"
+                                    BorderThickness="0"
+                                    Click="DownloadRuntimeButton_Click" />
+                        </StackPanel>
+                    </Border>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
 </Window>

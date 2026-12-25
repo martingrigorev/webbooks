@@ -12,6 +12,10 @@ public sealed class AppConfig
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public bool IsMaximized { get; set; }
+    public string? LastBgColor { get; set; }
+    public string? LastTextColor { get; set; }
+    public string? LastBorderColor { get; set; }
+    public bool? LastIsDark { get; set; }
 
     public static string DataDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebBooks");

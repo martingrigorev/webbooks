@@ -218,18 +218,62 @@ jobs:
           dotnet @publishArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Stage Windows EXE and checksum
+      - name: Stage Windows EXE, build Installer, and checksums
         shell: pwsh
         env:
           APP_NAME: ${{ inputs.app_name || vars.APP_NAME || 'WebBooks' }}
+          APP_VERSION: ${{ needs.resolve-version.outputs.version_name }}
         run: |
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
           $safeName = ($env:APP_NAME -replace '[^a-zA-Z0-9._-]', '')
           if ([string]::IsNullOrWhiteSpace($safeName)) { $safeName = 'WebBooks' }
+          $appName = if ([string]::IsNullOrWhiteSpace($env:APP_NAME)) { 'WebBooks' } else { $env:APP_NAME }
           $exeFile = "$safeName.exe"
+          $setupBase = "$safeName-Setup"
+          $setupFile = "$setupBase.exe"
+
+          $rawVer = ($env:APP_VERSION -replace '[^0-9.]', '').Trim('.')
+          $parts = @($rawVer -split '\.' | Where-Object { $_ -ne '' })
+          while ($parts.Count -lt 3) { $parts += '0' }
+          $semver = "$($parts[0]).$($parts[1]).$($parts[2])"
+
           Copy-Item -Path 'publish-win/WebBooks.exe' -Destination "dist-win/$exeFile" -Force
-          $hash = (Get-FileHash -Path "dist-win/$exeFile" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $exeFile" | Set-Content -Path "dist-win/$exeFile.sha256" -NoNewline -Encoding ascii
+
+          $isccCandidates = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          )
+          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            Write-Error 'Inno Setup (ISCC.exe) not found after installation.'
+            exit 1
+          }
+
+          $distWinAbs = (Resolve-Path 'dist-win').Path
+          $sourceExeAbs = (Resolve-Path "dist-win/$exeFile").Path
+          & $iscc `
+            "/DAppName=$appName" `
+            "/DAppVersion=$semver" `
+            "/DExeFile=$exeFile" `
+            "/DSetupBaseName=$setupBase" `
+            "/DSourceExe=$sourceExeAbs" `
+            "/DOutputDir=$distWinAbs" `
+            'windows/WebBooks.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($file in @($exeFile, $setupFile)) {
+            $hash = (Get-FileHash -Path "dist-win/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file" | Set-Content -Path "dist-win/$file.sha256" -NoNewline -Encoding ascii
+          }
 
       - name: Upload Windows workflow artifact
         uses: actions/upload-artifact@v4
@@ -274,18 +318,25 @@ jobs:
               [ -n "$APK_SHA" ] && echo "" && echo "**APK SHA-256:** \`${APK_SHA}\`"
               echo ""
             fi
-            if ls release-assets/*.exe >/dev/null 2>&1; then
-              EXE_PATH=$(ls release-assets/*.exe | head -n 1)
-              EXE_NAME=$(basename "$EXE_PATH")
-              EXE_SHA=""
-              if [ -f "${EXE_PATH}.sha256" ]; then
-                EXE_SHA=$(awk '{print $1}' "${EXE_PATH}.sha256")
+            SETUP_PATH=$(ls release-assets/*-Setup.exe 2>/dev/null | head -n 1 || true)
+            PORTABLE_PATH=$(ls release-assets/*.exe 2>/dev/null | grep -v -- '-Setup\.exe$' | head -n 1 || true)
+            if [ -n "$SETUP_PATH" ] || [ -n "$PORTABLE_PATH" ]; then
+              echo "### Windows (Desktop App — Windows 10/11 x64)"
+              if [ -n "$SETUP_PATH" ]; then
+                SETUP_NAME=$(basename "$SETUP_PATH")
+                SETUP_SHA=""
+                [ -f "${SETUP_PATH}.sha256" ] && SETUP_SHA=$(awk '{print $1}' "${SETUP_PATH}.sha256")
+                echo "- **Installer:** download **\`${SETUP_NAME}\`** (creates Start Menu & optional Desktop shortcuts, clean uninstall)."
+                [ -n "$SETUP_SHA" ] && echo "  - SHA-256: \`${SETUP_SHA}\`"
               fi
-              echo "### Windows (Portable Desktop App)"
-              echo "1. Download **\`${EXE_NAME}\`** from the assets below (no installation required, Windows 10/11 x64)."
-              echo "2. Run **\`${EXE_NAME}\`** and enter your WebBooks server URL."
-              echo "3. Shortcuts: \`F5\` reload · \`F11\` fullscreen · \`Ctrl+Shift+S\` change server."
-              [ -n "$EXE_SHA" ] && echo "" && echo "**EXE SHA-256:** \`${EXE_SHA}\`"
+              if [ -n "$PORTABLE_PATH" ]; then
+                PORT_NAME=$(basename "$PORTABLE_PATH")
+                PORT_SHA=""
+                [ -f "${PORTABLE_PATH}.sha256" ] && PORT_SHA=$(awk '{print $1}' "${PORTABLE_PATH}.sha256")
+                echo "- **Portable:** download **\`${PORT_NAME}\`** (no installation required)."
+                [ -n "$PORT_SHA" ] && echo "  - SHA-256: \`${PORT_SHA}\`"
+              fi
+              echo "- Shortcuts: \`F5\` reload · \`F11\` fullscreen · \`Ctrl+Shift+S\` change server."
               echo ""
             fi
           } > release-body.md

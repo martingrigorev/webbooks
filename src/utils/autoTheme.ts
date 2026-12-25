@@ -528,5 +528,20 @@ export function applyWindowFrameTheme(color: string, isDark: boolean): void {
   if (appleBar) {
     appleBar.setAttribute('content', isDark ? 'black-translucent' : 'default');
   }
+
+  try {
+    const win = window as unknown as {
+      chrome?: { webview?: { postMessage?: (msg: string) => void } };
+    };
+    if (typeof win.chrome?.webview?.postMessage === 'function') {
+      const cs = getComputedStyle(root);
+      const bg = color || cs.getPropertyValue('--t-bg').trim() || (isDark ? '#121212' : '#FAFAFA');
+      const text = cs.getPropertyValue('--t-text').trim() || (isDark ? '#F5F5F7' : '#18181B');
+      const border = cs.getPropertyValue('--t-border').trim() || '';
+      win.chrome.webview.postMessage(JSON.stringify({ type: 'theme', bg, text, border, isDark }));
+    }
+  } catch {
+    // Ignore outside desktop wrapper
+  }
 }
 
