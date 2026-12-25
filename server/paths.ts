@@ -3,14 +3,28 @@ import path from 'path';
 
 export function resolveBookRootDir(): string {
   const envDir = process.env.BOOKS_DATA_DIR?.trim();
-  if (envDir) return path.resolve(envDir);
-  if (fs.existsSync('/book')) {
+  if (envDir) {
     try {
-      fs.accessSync('/book', fs.constants.W_OK);
-      return '/book';
+      const resolvedEnv = path.resolve(envDir);
+      if (!fs.existsSync(resolvedEnv)) {
+        fs.mkdirSync(resolvedEnv, { recursive: true });
+      }
+      fs.accessSync(resolvedEnv, fs.constants.W_OK);
+      return resolvedEnv;
     } catch {
-      // Fallback to ./book when /book is not writable
+      // If BOOKS_DATA_DIR is not writable or cannot be created, fallback to local ./book
     }
   }
-  return path.resolve(process.cwd(), 'book');
+
+  const defaultDir = path.resolve(process.cwd(), 'book');
+  try {
+    if (!fs.existsSync(defaultDir)) {
+      fs.mkdirSync(defaultDir, { recursive: true });
+    }
+    fs.accessSync(defaultDir, fs.constants.W_OK);
+    return defaultDir;
+  } catch {
+    // Fallback
+  }
+  return defaultDir;
 }
